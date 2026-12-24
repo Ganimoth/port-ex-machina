@@ -14,6 +14,24 @@ the road ahead is [`ROADMAP.md`](ROADMAP.md).
   owner's, 2026-12-19). Next: the PortMaster-New pull request, the owner's, its
   testers for the firmwares not run here.
 
+- **The launcher's window on the firmwares not here** (`portmaster`): the owner's testing
+  thread on PortMaster's Discord brought a first report, 2026-12-24, an RG40XX-H under muOS
+  2601.1: "No available video device". The launcher's SDL3 now takes its window and pads from
+  the firmware's SDL2 (the port README's The window and the pads): run on the R36H (KMSDRM),
+  and its UI tests on the PC (`ports/portmaster/tools/driver-test.sh`, SDL2 2.32.10 and
+  sdl2-compat). Run due: the Smart Pro and the Brick (PowerVR, fb0): the first run's pages, the
+  pad, a game and the window back after it; then the tester's RG40XX-H.
+
+- **Committed, not pushed** (the owner's go-ahead due; then `portmaster`'s pin): dxlauncher
+  `portmaster` `417afa5` (the launcher's window and pads by the firmware's SDL2) and `2309396`
+  (the package as PortMaster's checker wants it). `RELEASE-NOTES.md` is the next release's.
+
+- **PortMaster's checker** (pmcheck) finds no error in the package. Its warning
+  `legal.upstream`, raised by "decompiled" in this repository's README ("never copied as
+  decompiled code") and by its `AGENTS.md` and `CLAUDE.md`, asks that the pull request say
+  where the code comes from and how long the project has been public: the owner's words to the
+  crew.
+
 - **The CMake 4.5 fix on the console and the Air X** (the owner's, 2026-12-19): the release's
   `xbox360` and `android` apps run there, the fix having changed their host builds alone.
 

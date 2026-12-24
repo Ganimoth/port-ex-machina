@@ -163,11 +163,12 @@ one); `scripts/recreation.sh` builds, installs, checks and runs it. The RE,
   into `portmaster`), and its settings cut to what the console can use: none it cannot take or
   that would hurt it there.
 - **PortMaster's handhelds by one package** (the owner's, 2026-12-20): `portmaster`, built to
-  PortMaster-New's rules, the engine on each firmware's own SDL2, GL and OpenAL, in the place of
-  the Smart Pro's own build and branch; a device's sticks, PortMaster's `ANALOG_STICKS`, choose its
-  controls, the mod's layout reshaped for one stick or none, the left trigger a shift. Its
-  pull request is the owner's, opened where PortMaster's crew says (PortMaster-New or its
-  multiverse) once PortMaster's testers have run the firmwares its template names.
+  PortMaster-New's rules, the engine on each firmware's own SDL2, GL and OpenAL and the launcher's
+  window and pads on that SDL2 too, in the place of the Smart Pro's own build and branch; a
+  device's sticks, PortMaster's `ANALOG_STICKS`, choose its controls, the mod's layout reshaped for
+  one stick or none, the left trigger a shift. Its pull request is the owner's, opened where
+  PortMaster's crew says (PortMaster-New or its multiverse) once PortMaster's testers have run the
+  firmwares its template names.
 - **Windows at 10 1903 or newer, x86_64**: the UCRT and a UTF-8 code page; built here by
   llvm-mingw (Clang), pinned as the SDKs are, the C++ runtime and SDL3 linked in, OpenAL Soft
   beside the engine as `OpenAL32.dll` (LGPL); proven under Proton's wine and on Windows 11 in

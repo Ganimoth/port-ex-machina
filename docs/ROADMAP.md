@@ -42,8 +42,11 @@ the code ([the branches](PORTING.md#the-branches)).
 - **PortMaster** (the launcher's `portmaster`, [`HANDOFF.md`](HANDOFF.md)): the PortMaster-New
   pull request, the owner's; LPORT.36 (Select+Start), LPORT.37 (spruceOS's shutdown), LPORT.38
   (the spruceOS app's game folder is the port's), LPORT.40 (the picture tears with VSync off,
-  the owner's, later), LUI.26 (the launcher's pages reflowed for 640x480 screens, the owner's,
-  later), WIN.65 (the game's UI past a 640x480 screen's edges).
+  the owner's, later), LPORT.41 (8 to 15 frames a second on a tester's RG40XX-H under muOS, its
+  renderer and clocks not known; the R36H, the same GPU, 24.6 at Liberty Island, no setting
+  reaching 30), LPORT.42 (the right stick too quick there, its speed DXController's own
+  setting), LUI.26 (the launcher's pages reflowed for 640x480 screens, the owner's, later),
+  WIN.65 (the game's UI past a 640x480 screen's edges).
 
 ## 5. Last
 

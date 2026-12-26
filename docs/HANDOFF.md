@@ -15,18 +15,34 @@ the road ahead is [`ROADMAP.md`](ROADMAP.md).
   testers for the firmwares not run here.
 
 - **The launcher's window on the firmwares not here** (`portmaster`): the owner's testing
-  thread on PortMaster's Discord brought a first report, 2026-12-24, an RG40XX-H under muOS
-  2601.1: "No available video device". The launcher's SDL3 now takes its window and pads from
-  the firmware's SDL2 (the port README's The window and the pads): run on the Smart Pro (fb0)
-  and the R36H (KMSDRM), and its UI tests on the PC (`ports/portmaster/tools/driver-test.sh`,
-  SDL2 2.32.10 and sdl2-compat, at 640x480 among others). Run due: the tester's RG40XX-H, the
-  package as built at `2309396`, which both handhelds ran; and the Brick: the first run's
-  pages, the pad, a game and the window back after it.
+  thread on PortMaster's Discord. Its tester's RG40XX-H under muOS 2601.1, which had "No
+  available video device" (2026-12-24), plays the package built at `2309396` (2026-12-26), the
+  launcher's window and pads the firmware's SDL2's (the port README's The window and the pads),
+  as the Smart Pro (fb0) and the R36H (KMSDRM) do. Run due: the Brick, the first run's pages,
+  the pad, a game and the window back after it.
+
+- **The tester's report, 2026-12-26** (`portmaster`): the game at 8 to 15 frames a second by
+  eye (LPORT.41) and the right stick too quick (LPORT.42), both in [bugs.md](bugs.md); the
+  package's `data` taken for where the game goes, so it ships `gamedata` with a note now. The
+  R36H, the tester's GPU, measured for it (the port README's The R36H on OpenGL ES): 24.6
+  frames a second at Liberty Island's start, 17.6 with its governors on demand, 8.7 on the
+  software renderer, no setting reaching 30. Asked of the tester, through the owner: log.txt
+  and the conf/state folder (in ports/deusex) after a game, which name the renderer that drew;
+  the rate with muOS's governor for the port at performance; the stick's speed in the game's
+  Settings, Controller. The owner's to rule: whether the port asks for the `performance`
+  governors itself while the game plays; whether a profile whose probe gives no answer begins
+  on OpenGL ES there, where it keeps Vulkan now and so the software renderer on a firmware
+  with no Vulkan (read, not run); whether a PortMaster profile begins under the mod's
+  right-stick default; a line in `launcher.log` naming the CPU's and the GPU's governors at a
+  game's start, for testers' reports. The R36H runs' scripts are in
+  `build/portmaster/profile/r36h-20261226/`: the port's `tools/profile-map.sh` under each set,
+  EmulationStation stopped for it, which `tools/profile-maps.sh`, spruceOS's, does not do.
 
 - **Committed, not pushed** (the owner's go-ahead due; then `portmaster`'s pin): dxlauncher
   `portmaster` `417afa5` (the launcher's window and pads by the firmware's SDL2), `2309396`
   (the package as PortMaster's checker wants it), `690d802` (its first run's test on a display
-  of 480 lines) and `d95e055` (its README's Verified). `RELEASE-NOTES.md` is the next
+  of 480 lines), `d95e055` (its README's Verified) and `d015920` (the package's `gamedata`
+  folder and note, the tester's run, the R36H's measurement). `RELEASE-NOTES.md` is the next
   release's.
 
 - **PortMaster's checker** (pmcheck) finds no error in the package. Its warning

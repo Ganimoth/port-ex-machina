@@ -79,7 +79,7 @@ and of the launcher in
 | [`linux-x86_64`](https://github.com/JuggyMcNutty/dxlauncher/blob/linux-x86_64/README.md) | desktop Linux | runs; played through end to end |
 | [`linux-aarch64`](https://github.com/JuggyMcNutty/dxlauncher/blob/linux-aarch64/README.md) | Linux on aarch64 | builds; untried on a device |
 | [`windows-x86_64`](https://github.com/JuggyMcNutty/dxlauncher/blob/windows-x86_64/README.md) | Windows 10 (1903) or newer | runs on Windows and under Wine or Proton |
-| [`portmaster`](https://github.com/JuggyMcNutty/dxlauncher/blob/portmaster/README.md) | PortMaster's aarch64 handhelds, one package | plays on the TrimUI Smart Pro (spruceOS) and the R36H (dArkOS); starts and draws on the TrimUI Brick |
+| [`portmaster`](https://github.com/JuggyMcNutty/dxlauncher/blob/portmaster/README.md) | PortMaster's aarch64 handhelds, one package | plays on the TrimUI Smart Pro (spruceOS) and the R36H (dArkOS), and on a tester's RG40XX-H (muOS) at 8 to 15 frames a second; starts and draws on the TrimUI Brick |
 | [`xbox360`](https://github.com/JuggyMcNutty/dxlauncher/blob/xbox360/README.md) | the Xbox 360, an RGH or JTAG console | runs on the console, on Vulkan at 720p |
 | [`android`](https://github.com/JuggyMcNutty/dxlauncher/blob/android/README.md) | Android 11 or newer, arm64 | runs on a handheld with a pad and on a phone by touch, on Vulkan |
 

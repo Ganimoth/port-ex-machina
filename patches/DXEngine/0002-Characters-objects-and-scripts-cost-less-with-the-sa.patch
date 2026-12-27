@@ -1,0 +1,779 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ganimoth <143072466+Ganimoth@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:03:08 +0100
+Subject: [PATCH] Characters, objects and scripts cost less, with the same
+ results
+
+- The interpreter moves plain values as bytes, and remembers the natives it
+  found by name and the names it looked up in each class.
+- UObject::IsA walks a compact list of a class's bases.
+- The actor iterators' lists follow spawned and destroyed actors, where they
+  were made again.
+- An actor's memory is asked for some actors ahead of the level's tick.
+- A player's input properties are listed once.
+- A package's exports are found by name through an index.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ DXEngine/Package/Package.cpp                  |  20 ++-
+ DXEngine/Packages/Core/UFunction.h            |   5 +
+ DXEngine/Packages/Core/UObject.cpp            |   9 ++
+ DXEngine/Packages/Core/UStruct.cpp            |  28 ++++
+ DXEngine/Packages/Core/UStruct.h              |  13 ++
+ .../Engine/Actors/Pawn/UPlayerPawn.cpp        |  18 +--
+ DXEngine/Packages/Engine/Actors/UActor.cpp    |  12 +-
+ .../Engine/Resources/Level/ULevel.cpp         |  70 +++++++-
+ .../Engine/Resources/Level/ULevelBase.cpp     |  26 +++
+ .../Engine/Resources/Level/ULevelBase.h       |  10 +-
+ DXEngine/VM/ExpressionValue.h                 | 150 ++++++++++--------
+ DXEngine/VM/Frame.cpp                         |   4 +-
+ DXEngine/VM/Iterator.cpp                      |  29 +++-
+ DXEngine/VM/ScriptCall.cpp                    |  23 +++
+ 14 files changed, 318 insertions(+), 99 deletions(-)
+
+diff --git a/DXEngine/Package/Package.cpp b/DXEngine/Package/Package.cpp
+index 96cf104b..8da6b296 100644
+--- a/DXEngine/Package/Package.cpp
++++ b/DXEngine/Package/Package.cpp
+@@ -647,8 +647,14 @@ const Array<int>* Package::ExportsNamed(const NameString& name)
+ {
+ 	if (ExportsByNameBuiltFrom != ExportTable.size())
+ 	{
+-		ExportsByName.clear();
+-		for (size_t i = 0; i < ExportTable.size(); i++)
++		// Exports are added at the table's end; the package writer, which
++		// makes the table anew, marks the index unbuilt
++		if (ExportsByNameBuiltFrom > ExportTable.size())
++		{
++			ExportsByName.clear();
++			ExportsByNameBuiltFrom = 0;
++		}
++		for (size_t i = ExportsByNameBuiltFrom; i < ExportTable.size(); i++)
+ 			ExportsByName[GetName(ExportTable[i].ObjName).GetCompareIndex()].push_back((int)i);
+ 		ExportsByNameBuiltFrom = ExportTable.size();
+ 	}
+@@ -660,12 +666,14 @@ int Package::FindObjectReference(const NameString& className, const NameString&
+ {
+ 	bool isClass = className == "Class";
+ 
+-	size_t count = ExportTable.size();
+-	for (size_t index = 0; index < count; index++)
++	// In the table's order, those of the name alone: scripts ask by name each
++	// frame, and a map's or DeusEx.u's table is thousands long
++	const Array<int>* named = ExportsNamed(objectName);
++	size_t count = named ? named->size() : 0;
++	for (size_t at = 0; at < count; at++)
+ 	{
++		size_t index = (size_t)(*named)[at];
+ 		ExportTableEntry& entry = ExportTable[index];
+-		if (GetName(entry.ObjName) != objectName)
+-			continue;
+ 
+ 		if (!ignoreGroup)
+ 		{
+diff --git a/DXEngine/Packages/Core/UFunction.h b/DXEngine/Packages/Core/UFunction.h
+index d2fbc163..96faef00 100644
+--- a/DXEngine/Packages/Core/UFunction.h
++++ b/DXEngine/Packages/Core/UFunction.h
+@@ -62,4 +62,9 @@ public:
+ 	// ExpressionEvaluator's own evaluation of this operator, if it has one:
+ 	// its Expression::TypedKind, or Generic; -1 before the first call.
+ 	int FastOperator = -1;
++
++	// Frame::CallNative's handler of a native found by its name, looked up
++	// in NativeFunctions::NativeByName at the first call: the map keeps its
++	// entries where they are.
++	const void* NamedHandler = nullptr;
+ };
+diff --git a/DXEngine/Packages/Core/UObject.cpp b/DXEngine/Packages/Core/UObject.cpp
+index 1b10394c..fbfcf08a 100644
+--- a/DXEngine/Packages/Core/UObject.cpp
++++ b/DXEngine/Packages/Core/UObject.cpp
+@@ -478,6 +478,15 @@ bool UObject::IsA(const NameString& className) const
+ 
+ bool UObject::IsA(const UObject* cls) const
+ {
++	if (Class && Class->SuperCount > 0)
++	{
++		for (int i = 0, count = Class->SuperCount; i < count; i++)
++		{
++			if (Class->Supers[i] == cls)
++				return true;
++		}
++		return cls == nullptr;
++	}
+ 	for (const UStruct* c = Class; c; c = c->BaseStruct)
+ 	{
+ 		if (c == cls)
+diff --git a/DXEngine/Packages/Core/UStruct.cpp b/DXEngine/Packages/Core/UStruct.cpp
+index 6d12649f..f72e720b 100644
+--- a/DXEngine/Packages/Core/UStruct.cpp
++++ b/DXEngine/Packages/Core/UStruct.cpp
+@@ -7,6 +7,7 @@
+ #include "Packages/Core/UFunction.h"
+ #include "Packages/Core/UTextBuffer.h"
+ #include "Packages/Core/Properties/UBoolProperty.h"
++#include "Packages/Core/Properties/UFloatProperty.h"
+ #include "Packages/Core/Properties/UObjectProperty.h"
+ #include "Packages/Core/Properties/UStructProperty.h"
+ #include <unordered_set>
+@@ -67,6 +68,18 @@ void UStruct::Load(ObjectStream* stream)
+ 		if (s == this || !supers.insert(s).second)
+ 			Exception::Throw("Struct " + Name.ToString() + " extends itself");
+ 	}
++	SuperCount = 0;
++	for (const UStruct* s = this; s; s = s->BaseStruct)
++	{
++		// One not loaded yet may still take its base from its file, and a
++		// longer chain than there is room for is walked (UObject::IsA)
++		if (SuperCount == MaxSupers || (s != this && !s->BaseStruct && s->SuperCount == 0))
++		{
++			SuperCount = 0;
++			break;
++		}
++		Supers[SuperCount++] = s;
++	}
+ 	std::unordered_set<UField*> fields;
+ 
+ 	size_t offset = 0;
+@@ -227,6 +240,21 @@ const Array<UProperty*>& UStruct::RefProps()
+ 	return RefPropList;
+ }
+ 
++const Array<UProperty*>& UStruct::InputFloatProps()
++{
++	if (InputFloatPropsBuiltFrom != Properties.size())
++	{
++		InputFloatPropList.clear();
++		for (UProperty* prop : Properties)
++		{
++			if (AllFlags(prop->PropFlags, PropertyFlags::Input) && UObject::IsType<UFloatProperty>(prop))
++				InputFloatPropList.push_back(prop);
++		}
++		InputFloatPropsBuiltFrom = Properties.size();
++	}
++	return InputFloatPropList;
++}
++
+ const Array<UProperty*>& UStruct::DestructProps()
+ {
+ 	if (DestructPropsBuiltFrom != Properties.size())
+diff --git a/DXEngine/Packages/Core/UStruct.h b/DXEngine/Packages/Core/UStruct.h
+index c5671181..7da196e2 100644
+--- a/DXEngine/Packages/Core/UStruct.h
++++ b/DXEngine/Packages/Core/UStruct.h
+@@ -31,6 +31,13 @@ public:
+ 
+ 	UStruct* BaseStruct = nullptr;
+ 
++	// This struct and those it extends, nearest first, side by side for
++	// UObject::IsA, which followed BaseStruct from one to the next, a cache
++	// miss each. Made once loaded; SuperCount 0: not made, or too many.
++	static const int MaxSupers = 14;
++	int SuperCount = 0;
++	const UStruct* Supers[MaxSupers] = {};
++
+ 	UTextBuffer* ScriptText = nullptr;
+ 	UField* Children = nullptr;
+ 	NameString FriendlyName;
+@@ -56,6 +63,10 @@ public:
+ 	// instance. Built when first asked for, again if Properties grew.
+ 	const Array<UProperty*>& RefProps();
+ 
++	// The float properties that are input (aForward, aTurn...), which a
++	// player's tick scales and clears (UPlayerPawn::ScaleInput).
++	const Array<UProperty*>& InputFloatProps();
++
+ 	// The properties whose values can hold a name, for the name collection.
+ 	const Array<UProperty*>& NameProps();
+ 
+@@ -88,6 +99,8 @@ public:
+ private:
+ 	Array<UProperty*> RefPropList;
+ 	size_t RefPropsBuiltFrom = (size_t)-1;
++	Array<UProperty*> InputFloatPropList;
++	size_t InputFloatPropsBuiltFrom = (size_t)-1;
+ 	Array<UProperty*> NamePropList;
+ 	size_t NamePropsBuiltFrom = (size_t)-1;
+ 	Array<UProperty*> DestructPropList;
+diff --git a/DXEngine/Packages/Engine/Actors/Pawn/UPlayerPawn.cpp b/DXEngine/Packages/Engine/Actors/Pawn/UPlayerPawn.cpp
+index be7a7222..c86f0980 100644
+--- a/DXEngine/Packages/Engine/Actors/Pawn/UPlayerPawn.cpp
++++ b/DXEngine/Packages/Engine/Actors/Pawn/UPlayerPawn.cpp
+@@ -41,13 +41,10 @@ void UPlayerPawn::PausedInput(float elapsed)
+ // ULevel::Tick's own loop while paused (0x103a51a0). Its input bytes stay.
+ void UPlayerPawn::ClearInput()
+ {
+-	for (UProperty* prop : Class->Properties)
++	for (UProperty* prop : Class->InputFloatProps())
+ 	{
+-		if (AllFlags(prop->PropFlags, PropertyFlags::Input) && UObject::IsType<UFloatProperty>(prop))
+-		{
+-			for (int i = 0; i < prop->ArrayDimension; i++)
+-				*reinterpret_cast<float*>(static_cast<uint8_t*>(PropertyData.Ptr(prop)) + i * prop->ElementPitch()) = 0.0f;
+-		}
++		for (int i = 0; i < prop->ArrayDimension; i++)
++			*reinterpret_cast<float*>(static_cast<uint8_t*>(PropertyData.Ptr(prop)) + i * prop->ElementPitch()) = 0.0f;
+ 	}
+ }
+ 
+@@ -55,13 +52,10 @@ void UPlayerPawn::ClearInput()
+ // at each read with the tick's time
+ void UPlayerPawn::ScaleInput(float scale)
+ {
+-	for (UProperty* prop : Class->Properties)
++	for (UProperty* prop : Class->InputFloatProps())
+ 	{
+-		if (AllFlags(prop->PropFlags, PropertyFlags::Input) && UObject::IsType<UFloatProperty>(prop))
+-		{
+-			for (int i = 0; i < prop->ArrayDimension; i++)
+-				*reinterpret_cast<float*>(static_cast<uint8_t*>(PropertyData.Ptr(prop)) + i * prop->ElementPitch()) *= scale;
+-		}
++		for (int i = 0; i < prop->ArrayDimension; i++)
++			*reinterpret_cast<float*>(static_cast<uint8_t*>(PropertyData.Ptr(prop)) + i * prop->ElementPitch()) *= scale;
+ 	}
+ }
+ 
+diff --git a/DXEngine/Packages/Engine/Actors/UActor.cpp b/DXEngine/Packages/Engine/Actors/UActor.cpp
+index b4429ee6..58bbedd4 100644
+--- a/DXEngine/Packages/Engine/Actors/UActor.cpp
++++ b/DXEngine/Packages/Engine/Actors/UActor.cpp
+@@ -1,5 +1,6 @@
+ 
+ #include "Precomp.h"
++#include "Utils/Prefetch.h"
+ #include "UActor.h"
+ #include "Packages/Core/UClass.h"
+ #include "Packages/Core/Properties/UBoolProperty.h"
+@@ -93,7 +94,6 @@ UActor* UActor::Spawn(UClass* SpawnClass, std::optional<UActor*> SpawnOwner, std
+ 	actor->Region().Zone = actor->Level();
+ 	actor->Index = (int)XLevel()->Actors.size();
+ 	XLevel()->Actors.push_back(actor);
+-	XLevel()->ActorsVersion++;
+ 	XLevel()->Collision.AddToCollision(actor);
+ 
+ 	actor->SetOwner(SpawnOwner.has_value() && SpawnOwner.value() ? *SpawnOwner : nullptr);
+@@ -284,7 +284,6 @@ bool UActor::Destroy(bool netForce)
+ 	if (Index == -1)
+ 		throw std::runtime_error("Actor index was never set!");
+ 	level->Actors[Index] = nullptr;
+-	level->ActorsVersion++;
+ 	level->ActorsHaveHoles = true;
+ 	bDeleteMe() = true;
+ 
+@@ -839,8 +838,15 @@ static float AILightAt(UActor* actor, const vec3& location)
+ 		// one rounding a term (0x1036ba1b-0x1036bafb).
+ 		ULevel* level = actor->XLevel();
+ 		float sum = 0.0f;
+-		for (UActor* light : level->Actors)
++		const Array<UActor*>& actors = level->Actors;
++		const size_t lightOffset = PropOffsets_Actor.LightType.DataOffset;
++		for (size_t i = 0, count = actors.size(); i < count; i++)
+ 		{
++			if (i + 8 < count && actors[i + 8])
++				DXE_PREFETCH(&actors[i + 8]->PropertyData);
++			if (i + 4 < count && actors[i + 4] && actors[i + 4]->PropertyData.Data)
++				DXE_PREFETCH(static_cast<const uint8_t*>(actors[i + 4]->PropertyData.Data) + lightOffset);
++			UActor* light = actors[i];
+ 			if (!light || light->LightType() == LT_None || light->LightBrightness() == 0 || light == actor)
+ 				continue;
+ 
+diff --git a/DXEngine/Packages/Engine/Resources/Level/ULevel.cpp b/DXEngine/Packages/Engine/Resources/Level/ULevel.cpp
+index ba5c7bbc..be11c134 100644
+--- a/DXEngine/Packages/Engine/Resources/Level/ULevel.cpp
++++ b/DXEngine/Packages/Engine/Resources/Level/ULevel.cpp
+@@ -1,5 +1,6 @@
+ 
+ #include "Precomp.h"
++#include "Utils/Prefetch.h"
+ #include "ULevel.h"
+ #include "Packages/HX/HXGame.h"
+ #include <functional>
+@@ -103,6 +104,7 @@ void ULevel::Tick(float elapsed, bool gamePaused)
+ 	// dynamic actor moves down by the static slots emptied before it.
+ 	if (ActorsHaveHoles)
+ 	{
++		ActorSlotsCompacted();
+ 		Array<UActor*> newActorList;
+ 		newActorList.reserve(Actors.size());
+ 		size_t firstDynamic = 0;
+@@ -119,7 +121,6 @@ void ULevel::Tick(float elapsed, bool gamePaused)
+ 		FirstDynamicActor = FirstDynamicActor < Actors.size() ? firstDynamic : newActorList.size();
+ 		Actors.swap(newActorList);
+ 		ActorsHaveHoles = false;
+-		ActorsVersion++;
+ 	}
+ 
+ 	// The mark flips after the actors' tick, as the original's: the pass
+@@ -145,6 +146,61 @@ float ULevel::GatherTick(float elapsed)
+ 	return tick;
+ }
+ 
++namespace
++{
++	// Most of a level's actors do next to nothing in a tick -- crates,
++	// weapons lying about, triggers --, and what that costs is the wait for
++	// memory: each one's object, then the few places of its properties the
++	// tick looks at (its flags, animation, physics, timer, life span, roles,
++	// owner), all out of a small core's cache by the next frame. They are
++	// asked for some actors ahead of the walk, so the waits overlap. It
++	// changes nothing but the time.
++	class TickPrefetch
++	{
++	public:
++		TickPrefetch()
++		{
++			for (const PropertyDataOffset* offset : {
++				&PropOffsets_Actor.bDeleteMe, &PropOffsets_Actor.bStasis, &PropOffsets_Actor.bTicked, &PropOffsets_Actor.bIsPawn,
++				&PropOffsets_Actor.Physics, &PropOffsets_Actor.Role, &PropOffsets_Actor.RemoteRole, &PropOffsets_Actor.Owner,
++				&PropOffsets_Actor.Level, &PropOffsets_Actor.XLevel, &PropOffsets_Actor.AnimSequence, &PropOffsets_Actor.AnimFrame,
++				&PropOffsets_Actor.AnimRate, &PropOffsets_Actor.TimerRate, &PropOffsets_Actor.LifeSpan, &PropOffsets_Actor.LastRenderTime })
++			{
++				if (!offset->Exists())
++					continue;
++				size_t line = offset->DataOffset / 64 * 64;
++				bool known = false;
++				for (int i = 0; i < Count; i++)
++					known = known || Lines[i] == line;
++				if (!known)
++					Lines[Count++] = line;
++			}
++		}
++
++		void Ahead(const Array<UActor*>& actors, size_t i) const
++		{
++			size_t size = actors.size();
++			if (i + 6 < size && actors[i + 6])
++			{
++				const uint8_t* object = reinterpret_cast<const uint8_t*>(static_cast<const UObject*>(actors[i + 6]));
++				DXE_PREFETCH(object);
++				DXE_PREFETCH(object + 64);
++				DXE_PREFETCH(object + 128);
++			}
++			if (i + 3 < size && actors[i + 3] && actors[i + 3]->PropertyData.Data)
++			{
++				const uint8_t* data = static_cast<const uint8_t*>(actors[i + 3]->PropertyData.Data);
++				for (int line = 0; line < Count; line++)
++					DXE_PREFETCH(data + Lines[line]);
++			}
++		}
++
++	private:
++		size_t Lines[16] = {};
++		int Count = 0;
++	};
++}
++
+ // Deus Ex's tick of the level's actors, as the original's ULevel::Tick
+ // (dx-reverse-info engine-dll.md, a level's tick): every pass from the first
+ // dynamic actor, the static ones never ticked.
+@@ -200,8 +256,18 @@ void ULevel::TickDeusEx(float elapsed, bool gamePaused)
+ 		if (player && player->Player())
+ 		{
+ 			vec3 at = player->Location();
++			const size_t locationOffset = PropOffsets_Actor.Location.DataOffset;
++			const size_t distanceOffset = PropOffsets_Actor.DistanceFromPlayer.DataOffset;
+ 			for (size_t i = FirstDynamicActor; i < Actors.size(); i++)
+ 			{
++				if (i + 8 < Actors.size() && Actors[i + 8])
++					DXE_PREFETCH(&Actors[i + 8]->PropertyData);
++				if (i + 4 < Actors.size() && Actors[i + 4] && Actors[i + 4]->PropertyData.Data)
++				{
++					const uint8_t* data = static_cast<const uint8_t*>(Actors[i + 4]->PropertyData.Data);
++					DXE_PREFETCH(data + locationOffset);
++					DXE_PREFETCH(data + distanceOffset);
++				}
+ 				if (UActor* actor = Actors[i])
+ 					actor->DistanceFromPlayer() = length(actor->Location() - at);
+ 			}
+@@ -213,8 +279,10 @@ void ULevel::TickDeusEx(float elapsed, bool gamePaused)
+ 	// waiting are ticked after the pass, the last to wait first, again until
+ 	// a round ticks none.
+ 	bool progress = false;
++	const TickPrefetch prefetch;
+ 	for (size_t i = FirstDynamicActor; i < Actors.size(); i++)
+ 	{
++		prefetch.Ahead(Actors, i);
+ 		if (UActor* actor = Actors[i])
+ 			progress = TickActorDeusEx(elapsed, actor) || progress;
+ 	}
+diff --git a/DXEngine/Packages/Engine/Resources/Level/ULevelBase.cpp b/DXEngine/Packages/Engine/Resources/Level/ULevelBase.cpp
+index f96a3426..65655ba5 100644
+--- a/DXEngine/Packages/Engine/Resources/Level/ULevelBase.cpp
++++ b/DXEngine/Packages/Engine/Resources/Level/ULevelBase.cpp
+@@ -1,5 +1,6 @@
+ 
+ #include "Precomp.h"
++#include <algorithm>
+ #include "ULevelBase.h"
+ #include "Packages/Engine/Actors/UActor.h"
+ 
+@@ -74,3 +75,28 @@ void ULevelBase::Mark(GCMarker& marker)
+ 		ActorsVersion++;
+ 	}
+ }
++
++void ULevelBase::ActorSlotsCompacted()
++{
++	Array<int> gaps;
++	for (size_t i = 0; i < Actors.size(); i++)
++	{
++		if (!Actors[i])
++			gaps.push_back((int)i);
++	}
++	for (auto& [cls, index] : ActorsByClass)
++	{
++		if (index.Version != ActorsVersion)
++			continue;
++		size_t out = 0, before = 0;
++		for (int slot : index.Slots)
++		{
++			while (before < gaps.size() && gaps[before] < slot)
++				before++;
++			if (Actors[slot])
++				index.Slots[out++] = slot - (int)before;
++		}
++		index.Slots.resize(out);
++		index.Tested -= std::lower_bound(gaps.begin(), gaps.end(), (int)index.Tested) - gaps.begin();
++	}
++}
+diff --git a/DXEngine/Packages/Engine/Resources/Level/ULevelBase.h b/DXEngine/Packages/Engine/Resources/Level/ULevelBase.h
+index 720f456a..af9772b5 100644
+--- a/DXEngine/Packages/Engine/Resources/Level/ULevelBase.h
++++ b/DXEngine/Packages/Engine/Resources/Level/ULevelBase.h
+@@ -18,8 +18,9 @@ public:
+ 
+ 	Array<UActor*> Actors;
+ 
+-	// Bumped whenever Actors changes: an actor added, one destroyed (its slot
+-	// nulled), the list compacted.
++	// Bumped whenever Actors is made anew: loaded, sorted. An actor spawned
++	// (added at the end), one destroyed (its slot nulled) and the gaps closed
++	// (ActorSlotsCompacted) leave it.
+ 	uint64_t ActorsVersion = 0;
+ 
+ 	// Whether a slot of Actors was nulled since the list was last compacted
+@@ -32,10 +33,15 @@ public:
+ 	struct ClassSlots
+ 	{
+ 		uint64_t Version = ~0ull;
++		size_t Tested = 0; // of Actors, from its start
+ 		Array<int> Slots;
+ 	};
+ 	std::map<UStruct*, ClassSlots> ActorsByClass;
+ 
++	// The gaps in Actors about to be closed: each list of slots as it will
++	// be then, as making it anew would have it
++	void ActorSlotsCompacted();
++
+ 	std::string Protocol;
+ 	std::string Host;
+ 	int Port = 0;
+diff --git a/DXEngine/VM/ExpressionValue.h b/DXEngine/VM/ExpressionValue.h
+index bf65d286..67c962e5 100644
+--- a/DXEngine/VM/ExpressionValue.h
++++ b/DXEngine/VM/ExpressionValue.h
+@@ -5,6 +5,14 @@
+ #include "Packages/Core/Properties/UStructProperty.h"
+ #include "Utils/ScriptString.h"
+ #include "Math/floating.h"
++#include <cstring>
++#include <type_traits>
++
++#if defined(__GNUC__) || defined(__clang__)
++#define DXE_NOINLINE __attribute__((noinline))
++#else
++#define DXE_NOINLINE
++#endif
+ 
+ class ExpressionValue
+ {
+@@ -42,31 +50,7 @@ public:
+ 
+ 	ExpressionValue(ExpressionValue&& v) : Type(v.Type), KeepsVariable(v.KeepsVariable)
+ 	{
+-		if (!v.VariableProperty)
+-		{
+-			Ptr = (Type != ExpressionValueType::Nothing) ? &Buffer : nullptr;
+-			switch (Type)
+-			{
+-			default: Buffer = v.Buffer; break;
+-			case ExpressionValueType::ValueVector: new(PtrByte) vec3(std::move(*v.PtrVector)); break;
+-			case ExpressionValueType::ValueRotator: new(PtrByte) Rotator(std::move(*v.PtrRotator)); break;
+-			case ExpressionValueType::ValueString: new(PtrByte) ScriptString(std::move(*v.PtrString)); break;
+-			case ExpressionValueType::ValueName: new(PtrByte) NameString(std::move(*v.PtrName)); break;
+-			case ExpressionValueType::ValueColor: new(PtrByte) Color(std::move(*v.PtrColor)); break;
+-			case ExpressionValueType::ValueStruct: new(PtrByte) StructValue(std::move(*v.GetStructValue())); Ptr = GetStructValue()->Ptr; break;
+-			case ExpressionValueType::ValueArray:
+-			case ExpressionValueType::ValueFixedArray: new(PtrByte) ArrayValue(std::move(*v.GetArrayValue())); Ptr = GetArrayValue()->Ptr; break;
+-			case ExpressionValueType::ValueCoords: new(PtrByte) Coords(std::move(*v.PtrCoords)); break;
+-			case ExpressionValueType::ValueQuat: new(PtrByte) quaternion(std::move(*v.PtrQuat)); break;
+-			}
+-		}
+-		else
+-		{
+-			VariableProperty = v.VariableProperty;
+-			Ptr = v.Ptr;
+-		}
+-		BoolInfo.Ptr = (uint32_t*)Ptr;
+-		BoolInfo.Mask = v.BoolInfo.Mask;
++		TakeFrom(v);
+ 	}
+ 
+ 	ExpressionValue& operator=(const ExpressionValue& v)
+@@ -115,31 +99,7 @@ public:
+ 
+ 			Type = v.Type;
+ 			KeepsVariable = v.KeepsVariable;
+-			if (!v.VariableProperty)
+-			{
+-				Ptr = (Type != ExpressionValueType::Nothing) ? &Buffer : nullptr;
+-				switch (Type)
+-				{
+-				default: Buffer = v.Buffer; break;
+-				case ExpressionValueType::ValueVector: new(PtrByte) vec3(std::move(*v.PtrVector)); break;
+-				case ExpressionValueType::ValueRotator: new(PtrByte) Rotator(std::move(*v.PtrRotator)); break;
+-				case ExpressionValueType::ValueString: new(PtrByte) ScriptString(std::move(*v.PtrString)); break;
+-				case ExpressionValueType::ValueName: new(PtrByte) NameString(std::move(*v.PtrName)); break;
+-				case ExpressionValueType::ValueColor: new(PtrByte) Color(std::move(*v.PtrColor)); break;
+-				case ExpressionValueType::ValueStruct: new(PtrByte) StructValue(std::move(*v.GetStructValue())); Ptr = GetStructValue()->Ptr; break;
+-				case ExpressionValueType::ValueArray:
+-				case ExpressionValueType::ValueFixedArray: new(PtrByte) ArrayValue(std::move(*v.GetArrayValue())); Ptr = GetArrayValue()->Ptr; break;
+-				case ExpressionValueType::ValueCoords: new(PtrByte) Coords(std::move(*v.PtrCoords)); break;
+-				case ExpressionValueType::ValueQuat: new(PtrByte) quaternion(std::move(*v.PtrQuat)); break;
+-				}
+-			}
+-			else
+-			{
+-				VariableProperty = v.VariableProperty;
+-				Ptr = v.Ptr;
+-			}
+-			BoolInfo.Ptr = (uint32_t*)Ptr;
+-			BoolInfo.Mask = v.BoolInfo.Mask;
++			TakeFrom(v);
+ 		}
+ 		return *this;
+ 	}
+@@ -295,30 +255,86 @@ private:
+ 		BoolInfo.Mask = VariableProperty->DataOffset.BitfieldMask;
+ 	}
+ 
+-	void Deinit()
++	// The types whose value is a few plain bytes in Buffer, 16 at most: moved
++	// as those bytes, with nothing to destroy. The interpreter moves and
++	// drops tens of thousands of values a frame, nearly all of them these or
++	// variables, and the whole Buffer is a Coords' size.
++	static bool IsSmallPlain(ExpressionValueType type)
++	{
++		constexpr uint32_t mask =
++			(1u << (int)ExpressionValueType::Nothing) | (1u << (int)ExpressionValueType::ValueByte) |
++			(1u << (int)ExpressionValueType::ValueInt) | (1u << (int)ExpressionValueType::ValueBool) |
++			(1u << (int)ExpressionValueType::ValueFloat) | (1u << (int)ExpressionValueType::ValueObject) |
++			(1u << (int)ExpressionValueType::ValueVector) | (1u << (int)ExpressionValueType::ValueRotator) |
++			(1u << (int)ExpressionValueType::ValueName) | (1u << (int)ExpressionValueType::ValueColor);
++		static_assert(sizeof(vec3) <= 16 && sizeof(Rotator) <= 16 && sizeof(NameString) <= 16 && sizeof(Color) <= 16 && sizeof(UObject*) <= 16);
++		static_assert(std::is_trivially_destructible_v<vec3> && std::is_trivially_destructible_v<Rotator> && std::is_trivially_destructible_v<NameString> && std::is_trivially_destructible_v<Color>);
++		static_assert(std::is_trivially_copyable_v<NameString>);
++		return (mask >> (int)type) & 1;
++	}
++
++	// v's value moved into this one, whose Type is v's already
++	void TakeFrom(ExpressionValue& v)
+ 	{
+-		if (!VariableProperty)
++		if (v.VariableProperty)
+ 		{
+-			switch (Type)
+-			{
+-			default: break;
+-			case ExpressionValueType::ValueVector: PtrVector->~vec3(); break;
+-			case ExpressionValueType::ValueRotator: PtrRotator->~Rotator(); break;
+-			case ExpressionValueType::ValueString: PtrString->~basic_string(); break;
+-			case ExpressionValueType::ValueName: PtrName->~NameString(); break;
+-			case ExpressionValueType::ValueColor: PtrColor->~Color(); break;
+-			case ExpressionValueType::ValueStruct: GetStructValue()->~StructValue(); break;
+-			case ExpressionValueType::ValueArray:
+-			case ExpressionValueType::ValueFixedArray: GetArrayValue()->~ArrayValue(); break;
+-			case ExpressionValueType::ValueCoords: PtrCoords->~Coords(); break;
+-			case ExpressionValueType::ValueQuat: PtrQuat->~quaternion(); break;
+-			}
+-			Type = ExpressionValueType::Nothing;
++			VariableProperty = v.VariableProperty;
++			Ptr = v.Ptr;
++		}
++		else if (IsSmallPlain(Type))
++		{
++			memcpy(static_cast<void*>(&Buffer), static_cast<const void*>(&v.Buffer), 16);
++			Ptr = (Type != ExpressionValueType::Nothing) ? &Buffer : nullptr;
+ 		}
+ 		else
++		{
++			TakeLarge(v);
++		}
++		BoolInfo.Ptr = (uint32_t*)Ptr;
++		BoolInfo.Mask = v.BoolInfo.Mask;
++	}
++
++	DXE_NOINLINE void TakeLarge(ExpressionValue& v)
++	{
++		Ptr = &Buffer;
++		switch (Type)
++		{
++		default: Buffer = v.Buffer; break;
++		case ExpressionValueType::ValueString: new(PtrByte) ScriptString(std::move(*v.PtrString)); break;
++		case ExpressionValueType::ValueStruct: new(PtrByte) StructValue(std::move(*v.GetStructValue())); Ptr = GetStructValue()->Ptr; break;
++		case ExpressionValueType::ValueArray:
++		case ExpressionValueType::ValueFixedArray: new(PtrByte) ArrayValue(std::move(*v.GetArrayValue())); Ptr = GetArrayValue()->Ptr; break;
++		case ExpressionValueType::ValueCoords: new(PtrByte) Coords(std::move(*v.PtrCoords)); break;
++		case ExpressionValueType::ValueQuat: new(PtrByte) quaternion(std::move(*v.PtrQuat)); break;
++		}
++	}
++
++	void Deinit()
++	{
++		if (VariableProperty)
+ 		{
+ 			VariableProperty = nullptr;
+ 		}
++		else
++		{
++			if (!IsSmallPlain(Type))
++				DestroyLarge();
++			Type = ExpressionValueType::Nothing;
++		}
++	}
++
++	DXE_NOINLINE void DestroyLarge()
++	{
++		switch (Type)
++		{
++		default: break;
++		case ExpressionValueType::ValueString: PtrString->~basic_string(); break;
++		case ExpressionValueType::ValueStruct: GetStructValue()->~StructValue(); break;
++		case ExpressionValueType::ValueArray:
++		case ExpressionValueType::ValueFixedArray: GetArrayValue()->~ArrayValue(); break;
++		case ExpressionValueType::ValueCoords: PtrCoords->~Coords(); break;
++		case ExpressionValueType::ValueQuat: PtrQuat->~quaternion(); break;
++		}
+ 	}
+ 
+ 	const StructValue* GetStructValue() const { return reinterpret_cast<const StructValue*>(Buffer.Struct); }
+diff --git a/DXEngine/VM/Frame.cpp b/DXEngine/VM/Frame.cpp
+index ee6d0282..ca0159f6 100644
+--- a/DXEngine/VM/Frame.cpp
++++ b/DXEngine/VM/Frame.cpp
+@@ -501,7 +501,9 @@ ExpressionValue Frame::CallNative(UFunction* func, UObject* instance, CallArgume
+ 	}
+ 	else
+ 	{
+-		auto& callback = NativeFunctions::NativeByName[{ func->Name, func->NativeStruct->Name }];
++		if (!func->NamedHandler)
++			func->NamedHandler = &NativeFunctions::NativeByName[{ func->Name, func->NativeStruct->Name }];
++		const NativeFuncHandler& callback = *static_cast<const NativeFuncHandler*>(func->NamedHandler);
+ 		if (callback)
+ 		{
+ 			Frame frame(instance, func, Frame::NoLocals());
+diff --git a/DXEngine/VM/Iterator.cpp b/DXEngine/VM/Iterator.cpp
+index 1ceef2b1..41db8b2d 100644
+--- a/DXEngine/VM/Iterator.cpp
++++ b/DXEngine/VM/Iterator.cpp
+@@ -1,5 +1,6 @@
+ 
+ #include "Precomp.h"
++#include "Utils/Prefetch.h"
+ #include "Iterator.h"
+ #include "GC/ObjectTable.h"
+ #include "Packages/Core/UClass.h"
+@@ -14,7 +15,10 @@
+ #include <algorithm>
+ 
+ // The slots of the level's actors that pass test, rebuilt only when the
+-// actor list has changed. The actor iterators tested every actor in the level
++// actor list has been made anew; one spawned is at the list's end and only
++// it is tested, one destroyed leaves an empty slot, which every walk of the
++// slots passes over, until the level closes the gaps
++// (ULevelBase::ActorSlotsCompacted). The actor iterators tested every actor in the level
+ // for its class -- Liberty Island has ~2,500 -- at a cache miss each on the
+ // handheld.
+ template<typename Key, typename Test>
+@@ -24,14 +28,16 @@ static const Array<int>& ActorSlots(std::map<Key, ULevelBase::ClassSlots>& index
+ 	if (index.Version != level->ActorsVersion)
+ 	{
+ 		index.Slots.clear();
+-		const Array<UActor*>& actors = level->Actors;
+-		for (size_t i = 0; i < actors.size(); i++)
+-		{
+-			if (actors[i] && test(actors[i]))
+-				index.Slots.push_back((int)i);
+-		}
++		index.Tested = 0;
+ 		index.Version = level->ActorsVersion;
+ 	}
++	const Array<UActor*>& actors = level->Actors;
++	for (size_t i = index.Tested; i < actors.size(); i++)
++	{
++		if (actors[i] && test(actors[i]))
++			index.Slots.push_back((int)i);
++	}
++	index.Tested = actors.size();
+ 	return index.Slots;
+ }
+ 
+@@ -95,6 +101,15 @@ bool AllActorsIterator::Next()
+ 	const Array<int>& slots = ActorSlotsOfClass(Level, UObject::TryCast<UStruct>(BaseClass));
+ 	for (auto it = std::lower_bound(slots.begin(), slots.end(), (int)index); it != slots.end(); ++it)
+ 	{
++		// The script goes on to the ones after it
++		if (slots.end() - it > 2)
++		{
++			if (UActor* ahead = actors[it[2]])
++				DXE_PREFETCH(ahead);
++			UActor* next = actors[it[1]];
++			if (next && next->PropertyData.Data)
++				DXE_PREFETCH(static_cast<const uint8_t*>(next->PropertyData.Data) + PropOffsets_Actor.Tag.DataOffset);
++		}
+ 		UActor* actor = actors[*it];
+ 		index = (size_t)*it + 1;
+ 		if (actor && (!matchTag || actor->Tag() == MatchTag))
+diff --git a/DXEngine/VM/ScriptCall.cpp b/DXEngine/VM/ScriptCall.cpp
+index 5115acb0..22f31aa0 100644
+--- a/DXEngine/VM/ScriptCall.cpp
++++ b/DXEngine/VM/ScriptCall.cpp
+@@ -197,11 +197,34 @@ UFunction* FindScriptFunction(UClass* cls, const NameString& stateName, const Na
+ 	// on the class, the state and the name, none of which change once loaded.
+ 	// Misses are kept too: an event a class does not have is asked for often.
+ 	uint64_t key = (((uint64_t)(uint32_t)stateName.GetCompareIndex()) << 32) | (uint32_t)name.GetCompareIndex();
++
++	// Each class's map is scattered in memory, several cache misses a look:
++	// what was found last is kept in one small table in front of them all, by
++	// the class and the key both, so an entry answers only what it was made
++	// from. Classes are never unloaded.
++	struct Found
++	{
++		UClass* Class = nullptr;
++		uint64_t Key = 0;
++		UFunction* Func = nullptr;
++	};
++	static Found recent[512];
++	uint64_t hash = (key ^ (key >> 23) ^ ((uint64_t)(uintptr_t)cls >> 4)) * 0x9E3779B97F4A7C15ull;
++	Found& found = recent[hash >> 55];
++	if (found.Class == cls && found.Key == key)
++		return found.Func;
++
+ 	auto it = cls->VirtualFunctionCache.find(key);
+ 	if (it != cls->VirtualFunctionCache.end())
++	{
++		found = { cls, key, it->second };
+ 		return it->second;
++	}
+ 	UFunction* func = SearchScriptFunction(cls, stateName, name);
+ 	if (!stateName.IsCollectable() && !name.IsCollectable())
++	{
+ 		cls->VirtualFunctionCache[key] = func;
++		found = { cls, key, func };
++	}
+ 	return func;
+ }
+-- 
+2.34.1
+

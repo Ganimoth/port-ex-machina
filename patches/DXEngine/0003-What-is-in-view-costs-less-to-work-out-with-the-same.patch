@@ -1,0 +1,757 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ganimoth <143072466+Ganimoth@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:03:08 +0100
+Subject: [PATCH] What is in view costs less to work out, with the same results
+
+- A BSP node's fields that the walk reads lie in one cache line; the walk
+  passes over facing-away polygons before it reads the level's own node.
+- Rows of the screen already filled are skipped by a bitmap.
+- Actors that are never drawn, and nodes with none that are, are skipped.
+- The sky's frame keeps the main frame's list of occlusion candidates across
+  the lasers' and particles' own Init, which touches nothing else.
+- Movers are found, and dynamic actors checked, on the scene's workers.
+- The solid surfaces' sort reads each one's key once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../Collision/TopLevel/CollisionSystem.cpp    |   5 +-
+ DXEngine/Collision/TopLevel/CollisionSystem.h |  12 ++
+ DXEngine/Light/LightSystem.cpp                |  12 ++
+ DXEngine/Packages/Engine/Actors/UActor.h      |   3 +
+ .../Packages/Engine/Resources/Level/UModel.h  |   6 +-
+ DXEngine/Render/BspClipper.cpp                |  14 +-
+ DXEngine/Render/BspClipper.h                  |  18 +++
+ DXEngine/Render/RenderScene.cpp               |  17 +-
+ DXEngine/Render/RenderSubsystem.h             |   7 +
+ DXEngine/Render/VisibleFrame.cpp              | 149 ++++++++++++++----
+ DXEngine/Render/VisibleFrame.h                |  12 +-
+ DXEngine/Render/WalkAhead.cpp                 |  16 +-
+ DXEngine/Render/WalkAhead.h                   |   9 +-
+ 13 files changed, 232 insertions(+), 48 deletions(-)
+
+diff --git a/DXEngine/Collision/TopLevel/CollisionSystem.cpp b/DXEngine/Collision/TopLevel/CollisionSystem.cpp
+index 073dfe8b..2c026ad2 100644
+--- a/DXEngine/Collision/TopLevel/CollisionSystem.cpp
++++ b/DXEngine/Collision/TopLevel/CollisionSystem.cpp
+@@ -276,10 +276,13 @@ void CollisionSystem::RefileMovers(const std::function<bool(UMover*)>& shown)
+ 				kept.push_back(actor);
+ 		}
+ 	};
+-	if (runs > 1)
++	if (BrushRunsFound > 0)
++		runs = BrushRunsFound;
++	else if (runs > 1)
+ 		workers->Run(runs, gather);
+ 	else
+ 		gather(0, 0);
++	BrushRunsFound = 0;
+ 
+ 	for (int run = 0; run < runs; run++)
+ 	{
+diff --git a/DXEngine/Collision/TopLevel/CollisionSystem.h b/DXEngine/Collision/TopLevel/CollisionSystem.h
+index a09ebddd..68b1c5f9 100644
+--- a/DXEngine/Collision/TopLevel/CollisionSystem.h
++++ b/DXEngine/Collision/TopLevel/CollisionSystem.h
+@@ -290,6 +290,18 @@ private:
+ 	// RefileMovers' runs of the level's actors on the scene's workers: each
+ 	// run's brushes, in order, kept from frame to frame
+ 	Array<Array<UActor*>> FoundBrushes;
++public:
++	// FoundBrushes as the scene's lights' pass found them
++	// (LightSystem::BeginFrame), its runs, for the RefileMovers after it; 0
++	// for none
++	int BrushRunsFound = 0;
++	Array<Array<UActor*>>& BrushRuns(int runs)
++	{
++		if (FoundBrushes.size() < (size_t)runs)
++			FoundBrushes.resize(runs);
++		return FoundBrushes;
++	}
++private:
+ 	uint64_t FiledCount = 0; // the filings so far, each actor's its filing's
+ 
+ 	friend class CollisionTester;
+diff --git a/DXEngine/Light/LightSystem.cpp b/DXEngine/Light/LightSystem.cpp
+index 7d84e9fe..03aa83d6 100644
+--- a/DXEngine/Light/LightSystem.cpp
++++ b/DXEngine/Light/LightSystem.cpp
+@@ -155,19 +155,30 @@ void LightSystem::BeginFrame()
+ 	if (FoundLights.size() < (size_t)runs)
+ 		FoundLights.resize(runs);
+ 	size_t lightOffset = PropOffsets_Actor.LightType.DataOffset;
++	// And its brushes, which the scene files next (RefileMovers): one pass of
++	// the actors for both
++	size_t brushOffset = PropOffsets_Actor.Brush.DataOffset;
++	Array<Array<UActor*>>& foundBrushes = engine->Level->Collision.BrushRuns(runs);
+ 	auto gather = [&](int run, int)
+ 	{
+ 		Array<UActor*>& kept = FoundLights[run];
+ 		kept.clear();
++		Array<UActor*>& brushes = foundBrushes[run];
++		brushes.clear();
+ 		for (size_t i = count * run / runs, end = count * (run + 1) / runs; i < end; i++)
+ 		{
+ 			if (i + 8 < end && actors[i + 8])
+ 				DXE_PREFETCH(actors[i + 8]);
+ 			if (i + 4 < end && actors[i + 4] && actors[i + 4]->PropertyData.Data)
++			{
+ 				DXE_PREFETCH(static_cast<const uint8_t*>(actors[i + 4]->PropertyData.Data) + lightOffset);
++				DXE_PREFETCH(static_cast<const uint8_t*>(actors[i + 4]->PropertyData.Data) + brushOffset);
++			}
+ 			UActor* actor = actors[i];
+ 			if (!actor)
+ 				continue;
++			if (actor->Brush())
++				brushes.push_back(actor);
+ 
+ 			if (actor->LightType() == LT_None || actor->LightBrightness() == 0)
+ 				continue;
+@@ -184,6 +195,7 @@ void LightSystem::BeginFrame()
+ 		workers->Run(runs, gather);
+ 	else
+ 		gather(0, 0);
++	engine->Level->Collision.BrushRunsFound = runs;
+ 
+ 	for (int run = 0; run < runs; run++)
+ 	{
+diff --git a/DXEngine/Packages/Engine/Actors/UActor.h b/DXEngine/Packages/Engine/Actors/UActor.h
+index f73e8fec..378e97ae 100644
+--- a/DXEngine/Packages/Engine/Actors/UActor.h
++++ b/DXEngine/Packages/Engine/Actors/UActor.h
+@@ -464,6 +464,9 @@ public:
+ 		BspNode* Node = nullptr;
+ 		UActor* Prev = nullptr;
+ 		UActor* Next = nullptr;
++		// The scene (its first frame) whose every frame passes the actor
++		// over (VisibleFrame::AddActorProxies)
++		int PassedScene = -1;
+ 		// VisualBoundingBox's last mesh box and what it was made from, the
+ 		// same mesh and the same bits of the place, the pre-pivot, the turn
+ 		// and the draw scale making the same box: none while Mesh is null
+diff --git a/DXEngine/Packages/Engine/Resources/Level/UModel.h b/DXEngine/Packages/Engine/Resources/Level/UModel.h
+index d9b128e7..43ce672c 100644
+--- a/DXEngine/Packages/Engine/Resources/Level/UModel.h
++++ b/DXEngine/Packages/Engine/Resources/Level/UModel.h
+@@ -38,7 +38,8 @@ struct LevelDecal
+ 
+ class UModel;
+ class BspVert;
+-class BspNode
++// What a walk of the tree reads of a node, in a line of the cache of its own
++class alignas(64) BspNode
+ {
+ public:
+ 	float PlaneX;
+@@ -47,6 +48,7 @@ public:
+ 	float PlaneW;
+ 	uint64_t ZoneMask;
+ 	uint8_t NodeFlags;
++	uint8_t NumVertices;
+ 	int VertPool;
+ 	int Surf;
+ 	int Back;
+@@ -56,7 +58,7 @@ public:
+ 	int RenderBound;
+ 	int Zone0;
+ 	int Zone1;
+-	uint8_t NumVertices;
++
+ 	int32_t Leaf0;
+ 	int32_t Leaf1;
+ 
+diff --git a/DXEngine/Render/BspClipper.cpp b/DXEngine/Render/BspClipper.cpp
+index 1bff66f7..cd2f83e0 100644
+--- a/DXEngine/Render/BspClipper.cpp
++++ b/DXEngine/Render/BspClipper.cpp
+@@ -97,11 +97,15 @@ void BspClipper::RowErase(int y, size_t pos)
+ 	if (row.Count == ClipRow::Spilled)
+ 	{
+ 		Overflow[y].erase(Overflow[y].begin() + pos);
++		if (Overflow[y].size() == 1)
++			OpenRows[y >> 6] &= ~(1ull << (y & 63));
+ 		return;
+ 	}
+ 	for (size_t i = pos + 1; i < row.Count; i++)
+ 		row.Spans[i - 1] = row.Spans[i];
+ 	row.Count--;
++	if (row.Count == 1)
++		OpenRows[y >> 6] &= ~(1ull << (y & 63));
+ }
+ 
+ void BspClipper::Setup(const mat4& world_to_projection, const Array<PortalSpan>& portalSpans, const vec4& portalPlane)
+@@ -115,6 +119,7 @@ void BspClipper::Setup(const mat4& world_to_projection, const Array<PortalSpan>&
+ 		Rows.resize(ViewportHeight);
+ 		Overflow.resize(ViewportHeight);
+ 	}
++	OpenRows.assign(((size_t)ViewportHeight + 63) / 64, ~0ull);
+ 	ClipSpan left = { (int16_t)0x8000, 0 };
+ 	ClipSpan right = { (int16_t)ViewportWidth, (int16_t)0x7fff };
+ 	for (ClipRow& row : Rows)
+@@ -266,10 +271,11 @@ bool BspClipper::TakeRows(const PolygonRows& rows, uint32_t count, bool solid)
+ 	// on the Xbox 360's in-order core
+ 	bool result = false;
+ 	const int32_t* ends = rows.Ends;
+-	for (int y = rows.TopY; y < rows.BottomY; y++, ends += 2)
++	for (int y = NextOpenRow(rows.TopY, rows.BottomY); y < rows.BottomY; y = NextOpenRow(y + 1, rows.BottomY))
+ 	{
+-		int16_t x0 = (int16_t)ends[0];
+-		int16_t x1 = (int16_t)ends[1];
++		const int32_t* rowEnds = ends + (size_t)(y - rows.TopY) * 2;
++		int16_t x0 = (int16_t)rowEnds[0];
++		int16_t x1 = (int16_t)rowEnds[1];
+ 		if (x1 < x0) std::swap(x0, x1);
+ 		result |= DrawSpan((int16_t)y, x0, x1, solid);
+ 	}
+@@ -515,7 +521,7 @@ bool BspClipper::TestBox(const BoxRect& rect)
+ 	// hidden, as the original's spans hide a box (0x10b1701c).
+ 	if (rect.TopY < rect.BottomY && rect.X0 < rect.X1)
+ 	{
+-		for (int y = rect.TopY; y < rect.BottomY; y++)
++		for (int y = NextOpenRow(rect.TopY, rect.BottomY); y < rect.BottomY; y = NextOpenRow(y + 1, rect.BottomY))
+ 		{
+ 			if (IsVisible(y, rect.X0, rect.X1))
+ 				return true;
+diff --git a/DXEngine/Render/BspClipper.h b/DXEngine/Render/BspClipper.h
+index 0a999769..16e3aa1e 100644
+--- a/DXEngine/Render/BspClipper.h
++++ b/DXEngine/Render/BspClipper.h
+@@ -1,5 +1,8 @@
+ #pragma once
+ 
++#include <algorithm>
++#include <bit>
++
+ #include "Math/vec.h"
+ #include "Math/FrustumPlanes.h"
+ 
+@@ -190,6 +193,21 @@ private:
+ 	void RowErase(int y, size_t pos);
+ 
+ 	Array<ClipRow> Rows;
++	// A bit a row, set while the row has a gap: a filled one, which a span
++	// neither shows in nor changes, is passed over without its line read
++	Array<uint64_t> OpenRows;
++	// The first row from y on with a gap, else end
++	int NextOpenRow(int y, int end) const
++	{
++		while (y < end)
++		{
++			uint64_t bits = OpenRows[y >> 6] >> (y & 63);
++			if (bits)
++				return std::min(y + std::countr_zero(bits), end);
++			y = (y | 63) + 1;
++		}
++		return end;
++	}
+ 	Array<Array<ClipSpan>> Overflow;
+ 	FrustumPlanes FrustumClip;
+ 	mat4 WorldToProjection;
+diff --git a/DXEngine/Render/RenderScene.cpp b/DXEngine/Render/RenderScene.cpp
+index 2d1f6f63..f6ca1377 100644
+--- a/DXEngine/Render/RenderScene.cpp
++++ b/DXEngine/Render/RenderScene.cpp
+@@ -59,6 +59,7 @@ void RenderSubsystem::DrawScene()
+ 	size_t firstDynamic = std::min(engine->Level->FirstDynamicActor, actors.size());
+ 	size_t dynamicCount = actors.size() - firstDynamic;
+ 	DynamicBoxes.resize(dynamicCount);
++	DynamicTodo.assign(dynamicCount, 0);
+ 	auto makeBoxes = [&](size_t begin, size_t end)
+ 	{
+ 		for (size_t i = begin; i < end; i++)
+@@ -73,7 +74,13 @@ void RenderSubsystem::DrawScene()
+ 				DXE_PREFETCH(data + drawTypeOffset);
+ 			}
+ 			if (UActor* actor = actors[at])
+-				DynamicBoxes[i] = actor->VisualBoundingBox();
++			{
++				// What there is to do for it after, seen while it is at hand
++				BBox box = actor->VisualBoundingBox();
++				DynamicBoxes[i] = box;
++				DynamicTodo[i] = (!actor->BspInfo.Node || actor->BspInfo.BoundingBox != box ? 1 : 0) |
++					(hasRenderIterators && (actor->RenderIteratorClass() || actor->RenderInterface()) ? 2 : 0);
++			}
+ 		}
+ 	};
+ 	SoftwareWorkers* workers = SceneWorkers();
+@@ -84,10 +91,14 @@ void RenderSubsystem::DrawScene()
+ 		makeBoxes(0, dynamicCount);
+ 	for (size_t i = firstDynamic, count = actors.size(); i < count; i++)
+ 	{
++		uint8_t todo = DynamicTodo[i - firstDynamic];
++		if (!todo)
++			continue;
+ 		if (UActor* actor = actors[i])
+ 		{
+-			actor->UpdateBspInfo(DynamicBoxes[i - firstDynamic]);
+-			if (hasRenderIterators)
++			if (todo & 1)
++				actor->UpdateBspInfo(DynamicBoxes[i - firstDynamic]);
++			if (todo & 2)
+ 			{
+ 				UpdateRenderInterface(actor);
+ 				if (actor->RenderInterface())
+diff --git a/DXEngine/Render/RenderSubsystem.h b/DXEngine/Render/RenderSubsystem.h
+index 76f12e1c..55838e76 100644
+--- a/DXEngine/Render/RenderSubsystem.h
++++ b/DXEngine/Render/RenderSubsystem.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <vector>
++
+ #include "VisibleFrame.h"
+ #include "Utils/StatClock.h"
+ #include "RenderDevice/Software/SoftwareWorkers.h"
+@@ -125,6 +127,7 @@ public:
+ 	SoftwareWorkers* SceneWorkers();
+ 	// The dynamic actors' boxes as DrawScene's filing made them this frame
+ 	Array<BBox> DynamicBoxes;
++	std::vector<uint8_t> DynamicTodo; // which of them the scene files or lists: moved, 1, with a render iterator, 2
+ 	std::unique_ptr<SoftwareWorkers> SceneWorkerPool;
+ 	bool SceneWorkersMade = false;
+ 
+@@ -135,6 +138,10 @@ public:
+ 	Array<VisibleFrame::ProxyCandidate> ProxyCandidates;
+ 	int ProxyScene = -1;
+ 	bool ProxyCandidatesMade = false;
++	// A byte for each node of the level's: whether an actor filed under it may
++	// be drawn in the scene's frames, made with the candidates
++	std::vector<uint8_t> NodeShown;
++	Array<UActor*> IteratorProxies; // the actors a frame's render iterators listed (ProcessRenderIterators)
+ 	uint64_t ProxyCandidatesRuns = 0; // Frame::ScriptRuns as they were made
+ 
+ 	// The actors with a live render iterator, gathered by DrawScene's actor
+diff --git a/DXEngine/Render/VisibleFrame.cpp b/DXEngine/Render/VisibleFrame.cpp
+index d24398d5..a81435ae 100644
+--- a/DXEngine/Render/VisibleFrame.cpp
++++ b/DXEngine/Render/VisibleFrame.cpp
+@@ -1,8 +1,10 @@
+ 
+ #include "Precomp.h"
++#include <atomic>
+ #include "Utils/Prefetch.h"
+ #include "RenderDevice/Software/SoftwareWorkers.h"
+ #include "VisibleFrame.h"
++#include "Packages/Core/UClass.h"
+ #include <cstring>
+ #include <tuple>
+ #include "RenderSubsystem.h"
+@@ -529,21 +531,45 @@ void VisibleFrame::AddActorProxies()
+ 		size_t count = actors.size();
+ 		int runs = workers && count >= 256 ? workers->Threads() * 4 : 1;
+ 		std::vector<std::vector<ProxyCandidate>> found(runs);
++		// With them, for the walks: the actors no frame of the scene draws,
++		// marked, and the nodes with any other (ProcessNode)
++		const Array<BspNode>& levelNodes = engine->Level->Model->Nodes;
++		render->NodeShown.assign(levelNodes.size(), 0);
++		int scene = render->ProxyScene;
+ 		auto gather = [&](int run, int)
+ 		{
+ 			std::vector<ProxyCandidate>& kept = found[run];
+ 			for (size_t i = count * run / runs, end = count * (run + 1) / runs; i < end; i++)
+ 			{
+ 				if (i + 8 < end && actors[i + 8])
++				{
+ 					DXE_PREFETCH(actors[i + 8]);
++					DXE_PREFETCH(&actors[i + 8]->BspInfo.Node);
++				}
+ 				if (i + 4 < end && actors[i + 4] && actors[i + 4]->PropertyData.Data)
+ 					DXE_PREFETCH(static_cast<const uint8_t*>(actors[i + 4]->PropertyData.Data) + hiddenOffset);
+ 				UActor* actor = actors[i];
+-				if (!actor || actor->bHidden() || actor->bDeleteMe() || UObject::TryCast<UMover>(actor))
++				if (!actor)
+ 					continue;
+-				if (hasRenderIterators && actor->RenderInterface())
++				bool passedOver = VisibleActor::PassedOver(actor, 1);
++				if (const BspNode* node = actor->BspInfo.Node)
++				{
++					// As VisibleActor::Process passes it over, a filed mover
++					// drawn whatever its flags
++					bool never = passedOver;
++					if (never)
++					{
++						UMover* mover = UObject::TryCast<UMover>(actor);
++						never = !mover || !mover->Filed;
++					}
++					actor->BspInfo.PassedScene = never ? scene : -1;
++					size_t index = node - levelNodes.data();
++					if (!never && index < levelNodes.size())
++						std::atomic_ref<uint8_t>(render->NodeShown[index]).store(1, std::memory_order_relaxed);
++				}
++				if (passedOver || actor->bDeleteMe() || UObject::TryCast<UMover>(actor))
+ 					continue;
+-				if (VisibleActor::PassedOver(actor, 1))
++				if (hasRenderIterators && actor->RenderInterface())
+ 					continue;
+ 				ProxyCandidate candidate;
+ 				if (!MakeProxyCandidate(actor, candidate))
+@@ -665,6 +691,7 @@ void VisibleFrame::AddProxyRectangle(UActor* actor, bool mesh, float minX, float
+ 	auto toWorld = [&](float x, float y) { return ViewToWorld * (vec3(x * zTest, y * zTest, zTest) - ViewTranslation); };
+ 	OcclusionFragment fragment;
+ 	fragment.Actor = actor;
++	fragment.LastRender = &actor->LastRenderTime();
+ 	fragment.Sample = mesh ? 1.0f : 0.0f;
+ 	fragment.DepthScale = z < zTest ? z / zTest : 1.0f;
+ 	fragment.NumVerts = 4;
+@@ -694,7 +721,7 @@ void VisibleFrame::SplitFragments(size_t first, size_t count, const vec4& plane,
+ 		// Read before the pool grows: the pieces go into it last
+ 		int index = FragmentStack[first + i];
+ 		const OcclusionFragment& fragment = Fragments[index];
+-		if (fragment.Actor->LastRenderTime() == Now)
++		if (*fragment.LastRender == Now)
+ 			continue;
+ 
+ 		float dist[OcclusionFragment::MaxVerts];
+@@ -725,6 +752,7 @@ void VisibleFrame::SplitFragments(size_t first, size_t count, const vec4& plane,
+ 
+ 		OcclusionFragment nearPiece, farPiece;
+ 		nearPiece.Actor = farPiece.Actor = fragment.Actor;
++		nearPiece.LastRender = farPiece.LastRender = fragment.LastRender;
+ 		nearPiece.Sample = farPiece.Sample = fragment.Sample;
+ 		nearPiece.DepthScale = farPiece.DepthScale = fragment.DepthScale;
+ 		bool overflow = false;
+@@ -769,7 +797,7 @@ void VisibleFrame::SplitFragments(size_t first, size_t count, const vec4& plane,
+ void VisibleFrame::TestFragment(int index)
+ {
+ 	OcclusionFragment& fragment = Fragments[index];
+-	if (fragment.Actor->LastRenderTime() == Now)
++	if (*fragment.LastRender == Now)
+ 		return;
+ 
+ 	// Its rectangle's pixels as the original rounds them, a sprite's up, a
+@@ -778,7 +806,7 @@ void VisibleFrame::TestFragment(int index)
+ 	bool visible = Clipper.IsPolygonVisible(fragment.Verts, fragment.NumVerts);
+ 	Clipper.SetPixelSample(0.5f);
+ 	if (visible)
+-		fragment.Actor->LastRenderTime() = Now;
++		*fragment.LastRender = Now;
+ }
+ 
+ void VisibleFrame::TestLeafFragments(size_t first, size_t count, bool outside, int zone)
+@@ -809,7 +837,18 @@ void VisibleFrame::ProcessRenderIterators()
+ 	UPlayerPawn* viewer = UObject::TryCast<UPlayerPawn>(engine->viewport->Actor());
+ 	if (!engine->render->ActorsShown)
+ 		return;
+-	for (UActor* actor : engine->render->IteratorActors)
++
++	// In a frame of the scene past its first, the candidates that one made of
++	// the level's actors (AddActorProxies) are kept while no script has run
++	// but the game's own laser's and particle effect's Init, which set the
++	// iterator's own variables alone; the actors the iterators move natively
++	// from item to item are taken up again after
++	RenderSubsystem* render = engine->render.get();
++	bool kept = render->ProxyScene >= 0 && render->ProxyCandidatesMade && render->ProxyCandidatesRuns == ::Frame::ScriptRuns;
++	Array<UActor*>& proxies = render->IteratorProxies;
++	proxies.clear();
++	static const NameString laser("LaserIterator"), particle("ParticleIterator");
++	for (UActor* actor : render->IteratorActors)
+ 	{
+ 		if (actor->bDeleteMe())
+ 			continue;
+@@ -817,7 +856,10 @@ void VisibleFrame::ProcessRenderIterators()
+ 		if (!iterator)
+ 			continue;
+ 
++		uint64_t runs = ::Frame::ScriptRuns;
+ 		iterator->Init(viewer);
++		if (kept && render->ProxyCandidatesRuns == runs && ::Frame::ScriptRuns == runs + 1 && (iterator->Class->Name == laser || iterator->Class->Name == particle))
++			render->ProxyCandidatesRuns = ::Frame::ScriptRuns;
+ 		iterator->First();
+ 		while (!iterator->IsDone())
+ 		{
+@@ -825,6 +867,8 @@ void VisibleFrame::ProcessRenderIterators()
+ 			iterator->Next();
+ 			if (!item)
+ 				continue;
++			if (kept && (proxies.empty() || proxies.back() != item))
++				proxies.push_back(item);
+ 
+ 			EDrawType dt = (EDrawType)item->DrawType();
+ 			float extent;
+@@ -866,6 +910,21 @@ void VisibleFrame::ProcessRenderIterators()
+ 			AddTranslucent(ActorTranslucentList(item), VisibleTranslucent(visitem, dot(v, v)));
+ 		}
+ 	}
++
++	if (kept && render->ProxyCandidatesRuns == ::Frame::ScriptRuns && !proxies.empty())
++	{
++		for (ProxyCandidate& candidate : render->ProxyCandidates)
++		{
++			if (std::find(proxies.begin(), proxies.end(), candidate.Actor) == proxies.end())
++				continue;
++			ProxyCandidate again;
++			if (MakeProxyCandidate(candidate.Actor, again))
++			{
++				again.MainPassedOver = candidate.MainPassedOver;
++				candidate = again;
++			}
++		}
++	}
+ }
+ 
+ void VisibleFrame::SetupSceneFrame(const mat4& worldToView)
+@@ -990,7 +1049,13 @@ void VisibleFrame::ProcessNode(int nodeIndex, size_t fragFirst, size_t fragCount
+ 	// level's own; while the actors are hidden (RenderSubsystem::ActorsShown),
+ 	// the filed movers alone, the level's polygons in the original
+ 	bool actorsShown = engine->render->ActorsShown;
+-	if (nodeIndex < levelNodes)
++	// The actors this scene passes over in every frame, most of them, left
++	// out by their marks, and the nodes with no other not looked at: as long
++	// as no script has run since (AddActorProxies)
++	RenderSubsystem* render = engine->render.get();
++	bool marked = actorsShown && render->ProxyScene >= 0 && render->ProxyCandidatesMade && render->ProxyCandidatesRuns == ::Frame::ScriptRuns &&
++		render->NodeShown.size() == (size_t)levelNodes;
++	if (nodeIndex < levelNodes && (!marked || render->NodeShown[nodeIndex]))
+ 	{
+ 		for (UActor* actor = model->Nodes[nodeIndex].ActorList; actor != nullptr; actor = actor->BspInfo.Next)
+ 		{
+@@ -1000,6 +1065,8 @@ void VisibleFrame::ProcessNode(int nodeIndex, size_t fragFirst, size_t fragCount
+ 				if (!mover || !mover->Filed)
+ 					continue;
+ 			}
++			if (marked && actor->BspInfo.PassedScene == render->ProxyScene)
++				continue;
+ 			if (actor->LastDrawFrame != FrameCounter)
+ 			{
+ 				actor->LastDrawFrame = FrameCounter;
+@@ -1059,10 +1126,21 @@ void VisibleFrame::ProcessNode(int nodeIndex, size_t fragFirst, size_t fragCount
+ 		// the side the viewer is on picks its zone (the original's
+ 		// OccludeBsp, Render.dll 0x10b173d0).
+ 		const BspNode& polynode = nodes[poly];
++		if (polynode.Plane >= 0)
++		{
++			DXE_PREFETCH(&nodes[polynode.Plane]);
++			AheadUsed->FetchEntry(polynode.Plane);
++		}
+ 		vec4 polyPlane = { polynode.PlaneX, polynode.PlaneY, polynode.PlaneZ, -polynode.PlaneW };
+ 		bool polyBehind = dot(ViewLocation, polyPlane) < 0.0f;
+ 		if (poly < levelNodes)
+-			ProcessNodeSurface(&model->Nodes[poly], polyBehind);
++		{
++			// Most are one-sided and seen from behind, or have no surface:
++			// passed over (ProcessNodeSurface) before the level's own node,
++			// the same but for the filed ones' links, is read
++			if (polynode.NumVertices >= 3 && polynode.Surf >= 0 && (!polyBehind || (model->Surfaces[polynode.Surf].PolyFlags & (PF_TwoSided | PF_Portal))))
++				ProcessNodeSurface(&model->Nodes[poly], polynode, polyBehind);
++		}
+ 		else
+ 			ProcessFiledSurface(poly, polyBehind);
+ 
+@@ -1156,22 +1234,21 @@ void VisibleFrame::MarkPortalSeen(const BspNode& node)
+ 	MarkZoneSeen(node.Zone1);
+ }
+ 
+-void VisibleFrame::ProcessNodeSurface(BspNode* node, bool front)
++// The level's own node, whose decals alone are read here, and the one the
++// walk goes by, the same but for its links, of three corners and a surface
++void VisibleFrame::ProcessNodeSurface(BspNode* node, const BspNode& walked, bool front)
+ {
+-	if (node->NumVertices < 3 || node->Surf < 0)
+-		return;
+-
+ 	UModel* model = engine->Level->Model;
+-	const BspSurface& surface = model->Surfaces[node->Surf];
++	const BspSurface& surface = model->Surfaces[walked.Surf];
+ 
+ 	// The surface's points, gathered only when a test needs them: over half
+ 	// the surfaces in view are one-sided back faces, skipped below without.
+-	int numverts = node->NumVertices;
++	int numverts = walked.NumVertices;
+ 	vec3* points = nullptr;
+ 	auto gatherPoints = [&]()
+ 	{
+ 		points = engine->render->GetTempVertexBuffer(numverts);
+-		BspVert* v = &model->Vertices[node->VertPool];
++		BspVert* v = &model->Vertices[walked.VertPool];
+ 		if (MirrorFlag)
+ 		{
+ 			for (int j = 0; j < numverts; j++)
+@@ -1209,7 +1286,7 @@ void VisibleFrame::ProcessNodeSurface(BspNode* node, bool front)
+ 	// mirror's frame is seen from the reflected eye, its ViewLocation.
+ 	if (!(PolyFlags & (PF_TwoSided | PF_Portal)))
+ 	{
+-		vec4 plane = { node->PlaneX, node->PlaneY, node->PlaneZ, -node->PlaneW };
++		vec4 plane = { walked.PlaneX, walked.PlaneY, walked.PlaneZ, -walked.PlaneW };
+ 		if (dot(ViewLocation, plane) < 0.0f)
+ 			return;
+ 	}
+@@ -1233,7 +1310,7 @@ void VisibleFrame::ProcessNodeSurface(BspNode* node, bool front)
+ 	{
+ 		if ((PolyFlags & (PF_FakeBackdrop | PF_Invisible)) == PF_FakeBackdrop)
+ 		{
+-			int zone = front ? node->Zone1 : node->Zone0;
++			int zone = front ? walked.Zone1 : walked.Zone0;
+ 			UZoneInfo* zoneInfo = engine->GetZoneActor(zone);
+ 			if (zoneInfo->SkyZone())
+ 			{
+@@ -1286,7 +1363,7 @@ void VisibleFrame::ProcessNodeSurface(BspNode* node, bool front)
+ 		}
+ 		else if (PolyFlags & PF_Portal)
+ 		{
+-			int portalZone = front ? node->Zone1 : node->Zone0;
++			int portalZone = front ? walked.Zone1 : walked.Zone0;
+ 			if (portalZone > 0)
+ 			{
+ 				UWarpZoneInfo* warpZone = UObject::TryCast<UWarpZoneInfo>(engine->GetZoneActor(portalZone));
+@@ -1394,7 +1471,7 @@ void VisibleFrame::ProcessNodeSurface(BspNode* node, bool front)
+ 	}
+ 
+ 	if (PolyFlags & PF_Portal)
+-		MarkPortalSeen(*node);
++		MarkPortalSeen(walked);
+ 
+ 	// Its decals that ClipDecal leaves some of on it, counted as drawn, an
+ 	// invisible surface's too, as the original's draw lists keep one: a
+@@ -1520,17 +1597,35 @@ void VisibleFrame::DrawOpaqueNodes()
+ 	// no run can give: where two surfaces overlap at one depth, which shows
+ 	// can differ, by choice. Elsewhere the depth test makes the order free.
+ 	UModel* model = engine->Level->Model;
+-	auto key = [&](const VisibleNode& node)
++	// Each one's key read once, its node and its surface a miss in the cache
++	// each, not at every comparison; its place last, so that equal ones keep
++	// their order
++	OpaqueKeys.clear();
++	OpaqueKeys.reserve(OpaqueNodes.size());
++	for (size_t i = 0; i < OpaqueNodes.size(); i++)
+ 	{
++		if (i + 6 < OpaqueNodes.size())
++			DXE_PREFETCH(OpaqueNodes[i + 6].Node);
++		if (i + 3 < OpaqueNodes.size())
++			DXE_PREFETCH(&model->Surfaces[OpaqueNodes[i + 3].Node->Surf]);
++		const VisibleNode& node = OpaqueNodes[i];
+ 		const BspSurface& surface = model->Surfaces[node.Node->Surf];
+-		int zone = node.ViewerBehind ? node.Node->Zone0 : node.Node->Zone1;
+-		return std::make_tuple(zone, (uintptr_t)surface.Material, surface.LightMap);
+-	};
+-	std::stable_sort(OpaqueNodes.begin(), OpaqueNodes.end(), [&](const VisibleNode& a, const VisibleNode& b) { return key(a) < key(b); });
++		OpaqueKeys.push_back({ (uintptr_t)surface.Material, node.ViewerBehind ? node.Node->Zone0 : node.Node->Zone1, surface.LightMap, (int)i });
++	}
++	std::sort(OpaqueKeys.begin(), OpaqueKeys.end(), [](const OpaqueKey& a, const OpaqueKey& b)
++	{
++		if (a.Zone != b.Zone)
++			return a.Zone < b.Zone;
++		if (a.Material != b.Material)
++			return a.Material < b.Material;
++		if (a.LightMap != b.LightMap)
++			return a.LightMap < b.LightMap;
++		return a.Place < b.Place;
++	});
+ 
+ 	Device->SetSceneNode(&Frame);
+-	for (VisibleNode& node : OpaqueNodes)
+-		node.Draw(this);
++	for (const OpaqueKey& key : OpaqueKeys)
++		OpaqueNodes[key.Place].Draw(this);
+ }
+ 
+ void VisibleFrame::DrawOpaqueActors()
+diff --git a/DXEngine/Render/VisibleFrame.h b/DXEngine/Render/VisibleFrame.h
+index f9aaa437..0b874d14 100644
+--- a/DXEngine/Render/VisibleFrame.h
++++ b/DXEngine/Render/VisibleFrame.h
+@@ -119,10 +119,20 @@ private:
+ 	// have one: its screen rectangle set back in the world at its
+ 	// location's depth, filtered down the BSP and split at its planes, each
+ 	// piece tested at its own place in the front-to-back walk.
++	// The opaque surfaces' order (DrawOpaqueNodes): each one's zone, texture
++	// and light map, and its place in OpaqueNodes
++	struct OpaqueKey
++	{
++		uintptr_t Material;
++		int Zone, LightMap, Place;
++	};
++	Array<OpaqueKey> OpaqueKeys;
++
+ 	struct OcclusionFragment
+ 	{
+ 		enum { MaxVerts = 12 };
+ 		UActor* Actor = nullptr;
++		float* LastRender = nullptr; // the actor's LastRenderTime
+ 		float Sample = 1.0f; // the clipper's pixel sample for it: a sprite's 0, a mesh's 1
+ 		// Its corners lie at the depth the clipper tests it at, the proxy's
+ 		// own nearer than that: how far along their lines from the eye the
+@@ -179,7 +189,7 @@ private:
+ 	float FrustumTanX = 1.0f;       // the frame's half width and height over the depth
+ 	float FrustumTanY = 1.0f;
+ 	float Now = 0.0f;
+-	void ProcessNodeSurface(BspNode* node, bool front);
++	void ProcessNodeSurface(BspNode* node, const BspNode& walked, bool front);
+ 	void ProcessFiledSurface(int index, bool behind);
+ 	void MarkPortalSeen(const BspNode& node);
+ 	void ProcessRenderIterators();
+diff --git a/DXEngine/Render/WalkAhead.cpp b/DXEngine/Render/WalkAhead.cpp
+index b8310d5b..e5c1fae2 100644
+--- a/DXEngine/Render/WalkAhead.cpp
++++ b/DXEngine/Render/WalkAhead.cpp
+@@ -168,9 +168,12 @@ void WalkAhead::Work(int chunk, int thread)
+ 		// where its box passed then; the movers' filed ones left to the walk
+ 		for (int poly = visited;;)
+ 		{
+-			if ((size_t)poly < LevelNodes && Faces(Model, Model->Nodes[poly], Frame->ViewLocation))
++			if ((size_t)poly < LevelNodes && Faces(Model, Nodes[poly], Frame->ViewLocation))
+ 			{
+-				const BspNode& polyNode = Model->Nodes[poly];
++				// The level's own node, which the walk reads where its surface
++				// shows, into the cache the cores share
++				DXE_PREFETCH(&Model->Nodes[poly].Decals);
++				const BspNode& polyNode = Nodes[poly];
+ 				NodeEntry& entry = Entries[poly];
+ 				int count = polyNode.NumVertices;
+ 				const BspVert* v = &Model->Vertices[polyNode.VertPool];
+@@ -210,17 +213,12 @@ void WalkAhead::Fetch(int node, int nearer) const
+ {
+ 	if ((size_t)node < EntryCount)
+ 	{
+-		const char* walked = (const char*)&Nodes[node];
+-		const char* level = (const char*)&Model->Nodes[node];
+-		DXE_PREFETCH(walked);
+-		DXE_PREFETCH(walked + sizeof(BspNode) - 1);
+-		DXE_PREFETCH(level);
+-		DXE_PREFETCH(level + sizeof(BspNode) - 1);
++		DXE_PREFETCH(&Nodes[node]);
+ 		DXE_PREFETCH(&Entries[node]);
+ 	}
+ 	if ((size_t)nearer < EntryCount)
+ 	{
+-		int surf = Model->Nodes[nearer].Surf;
++		int surf = Nodes[nearer].Surf;
+ 		if (surf >= 0 && (size_t)surf < Model->Surfaces.size())
+ 			DXE_PREFETCH(&Model->Surfaces[surf]);
+ 	}
+diff --git a/DXEngine/Render/WalkAhead.h b/DXEngine/Render/WalkAhead.h
+index be58b1fc..cf7f439d 100644
+--- a/DXEngine/Render/WalkAhead.h
++++ b/DXEngine/Render/WalkAhead.h
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include "BspClipper.h"
++#include "Utils/Prefetch.h"
+ #include <atomic>
+ #include <cstdint>
+ #include <memory>
+@@ -58,6 +59,12 @@ public:
+ 	// to work out
+ 	const BspClipper::BoxRect* Box(int node) const;
+ 	const BspClipper::PolygonRows* Polygon(int node) const;
++	// A node's entry the walk reads soon, fetched
++	void FetchEntry(int node) const
++	{
++		if (Active && (size_t)node < EntryCount)
++			DXE_PREFETCH(&Entries[node]);
++	}
+ 
+ private:
+ 	struct Visit
+@@ -71,7 +78,7 @@ private:
+ 	// slots, made on the walk's thread before the workers began, took that
+ 	// thread 4 ms a frame on Liberty Island, its every entry a load the
+ 	// Xbox 360's core waited on memory for.
+-	struct alignas(32) NodeEntry
++	struct alignas(64) NodeEntry
+ 	{
+ 		std::atomic<uint32_t> BoxReady{ 0 };
+ 		std::atomic<uint32_t> PolyReady{ 0 };
+-- 
+2.34.1
+

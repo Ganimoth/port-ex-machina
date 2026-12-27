@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ganimoth <143072466+Ganimoth@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:03:08 +0100
+Subject: [PATCH] DXE_PERF_FILE: a line a second of frame times, to a file
+
+Each second: the renderer that draws, frames a second, and the last frame's
+times, draws and texture uploads. Nothing is written where it is not set.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ DXEngine/Engine.cpp | 39 +++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 39 insertions(+)
+
+diff --git a/DXEngine/Engine.cpp b/DXEngine/Engine.cpp
+index cc951013..c200d8ed 100644
+--- a/DXEngine/Engine.cpp
++++ b/DXEngine/Engine.cpp
+@@ -351,6 +351,23 @@ Engine::~Engine()
+ 	engine = nullptr;
+ }
+ 
++static std::string Printf(const char* format, ...);
++
++// A line onto the file DXE_PERF_FILE names, where it does
++static void PerfLine(const std::string& line)
++{
++	static FILE* file = []() -> FILE*
++	{
++		const char* path = std::getenv("DXE_PERF_FILE");
++		return path && *path ? std::fopen(path, "a") : nullptr;
++	}();
++	if (file)
++	{
++		std::fprintf(file, "%s\n", line.c_str());
++		std::fflush(file);
++	}
++}
++
+ void Engine::Run()
+ {
+ 	LogMessage("Game: " + LaunchInfo.gameName + " (Version: " + LaunchInfo.gameVersionString + ")");
+@@ -556,6 +573,28 @@ void Engine::Run()
+ 		if (sinceSecond > 1.0)
+ 		{
+ 			CurrentTickRate = (float)(tickCount / sinceSecond);
++			// Each second to the performance file: the renderer that draws,
++			// the frames a second and the last frame's times, ms
++			if (render)
++			{
++				const char* device = chosenRenderDevice == RenderDeviceType::Vulkan ? "Vulkan" : chosenRenderDevice == RenderDeviceType::GLES ? "GLES" : chosenRenderDevice == RenderDeviceType::Software ? "Software" : "other";
++				RenderDevice::FrameDrawStats draws = render->Device->GetFrameStats();
++				int uploads = 0;
++				std::string uploadKinds;
++				double uploadTime = 0.0;
++				for (const auto& pool : draws.Pools)
++				{
++					uploads += pool.Uploads;
++					uploadTime += pool.UploadTime;
++					if (pool.Uploads > 0)
++						uploadKinds += Printf(" %s %d %.1f", pool.Name.c_str(), pool.Uploads, pool.UploadTime * 1000.0);
++				}
++				PerfLine(Printf("PERF %s fps %.1f game %.1f client %.1f blit %.1f surfaces %d", device, CurrentTickRate, GameStatTime * 1000.0, std::max(ClientStatTime - render->BlitStatTime, 0.0) * 1000.0, render->BlitStatTime * 1000.0, render->Stats.Surfaces));
++				const auto& submit = render->Device->Submit;
++				PerfLine(Printf("  render %.1f visibility %.1f meshes %.1f polygons %.1f | gl submit %.1f in %d, draws %d, nodes %d | texture uploads %d, %.1f (%s ) | script %.1f actors %.1f",
++					render->PanelStats.Occlusion * 1000.0 + render->PanelStats.Mesh * 1000.0 + render->PanelStats.PolyV * 1000.0, render->PanelStats.Occlusion * 1000.0, render->PanelStats.Mesh * 1000.0, render->PanelStats.PolyV * 1000.0,
++					submit.Time * 1000.0, submit.Count, draws.Flushes, submit.Nodes, uploads, uploadTime * 1000.0, uploadKinds.c_str(), ScriptStatTime * 1000.0, Level ? Level->Stats.Actor * 1000.0 : 0.0));
++			}
+ 			secondStart = tickTime;
+ 			tickCount = 0;
+ 		}
+-- 
+2.34.1
+

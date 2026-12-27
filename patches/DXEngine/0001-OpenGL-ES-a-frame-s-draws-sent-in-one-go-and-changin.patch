@@ -1,0 +1,897 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ganimoth <143072466+Ganimoth@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:03:08 +0100
+Subject: [PATCH] OpenGL ES: a frame's draws sent in one go, and changing light
+ maps out of the shared pages
+
+The GL device queues a frame's draws, each with its scene node, and uploads
+vertices, indices and constants once, where it did at every scene node,
+hundreds of times a frame: Mali's driver spent most of the frame on that.
+The queue is drawn early only for a depth clear, the bloom, a queued texture
+about to change, or full arrays.
+
+A light map that is new or changing has a texture of its own on OpenGL ES and
+moves into a shared page once it holds still: Mali's driver copies the whole
+page for each write into one still in use, 5 to 8 ms each.
+DXE_LIGHTMAP_PAGES=1 keeps every light map in the pages, to compare.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ DXEngine/Light/LightSystem.h                  |   9 +
+ DXEngine/Light/LightSystem_Light.cpp          |  59 +----
+ DXEngine/Light/LightmapAtlas.cpp              | 138 ++++++++++++
+ DXEngine/Light/LightmapAtlas.h                |  23 ++
+ .../RenderDevice/OpenGL/GLRenderDevice.cpp    | 202 ++++++++++++------
+ DXEngine/RenderDevice/OpenGL/GLRenderDevice.h |  50 +++--
+ .../RenderDevice/OpenGL/GLTextureManager.cpp  |   2 +
+ DXEngine/RenderDevice/RenderDevice.h          |  13 ++
+ 8 files changed, 369 insertions(+), 127 deletions(-)
+
+diff --git a/DXEngine/Light/LightSystem.h b/DXEngine/Light/LightSystem.h
+index 57eee58a..6c7cc08d 100644
+--- a/DXEngine/Light/LightSystem.h
++++ b/DXEngine/Light/LightSystem.h
+@@ -40,6 +40,15 @@ struct LightmapTexture
+ 
+ 	// Its place in a shared page (LightmapAtlas)
+ 	LightmapAtlas::Place AtlasPlace;
++	// Apart from the pages (LightmapAtlas::Draw): the place kept for it, the
++	// frame it was written there, to be drawn from the page after, the
++	// frame its texels last changed, whether it has left its page before,
++	// and one no page has room for
++	LightmapAtlas::Place KeptPlace;
++	int MovedFrame = -1;
++	int ChangedFrame = 0;
++	bool LeftPage = false;
++	bool TooLarge = false;
+ 
+ 	// A mover's map, but a bDynamicLightMover's: where its static map was
+ 	// built, which it keeps as the mover moves and turns, and the light
+diff --git a/DXEngine/Light/LightSystem_Light.cpp b/DXEngine/Light/LightSystem_Light.cpp
+index 3f8a2215..61a8a3cd 100644
+--- a/DXEngine/Light/LightSystem_Light.cpp
++++ b/DXEngine/Light/LightSystem_Light.cpp
+@@ -305,7 +305,7 @@ TextureInfo LightSystem::GetLightmap(UModel* model, int lightmapIndex, const Coo
+ 
+ 	// If anything changed update the lightmap:
+ 
+-	bool bRealtimeChanged = false;
++	bool apart = engine->render->Device->CopiesTexturesInUse;
+ 	LightmapRect updated;
+ 	// The map: the surface's last one, else the cache's search
+ 	if (!surface.Texture || surface.TextureID != cacheID)
+@@ -337,7 +337,10 @@ TextureInfo LightSystem::GetLightmap(UModel* model, int lightmapIndex, const Coo
+ 			// texel, some 16 MB of a level's maps; on the Xbox 360 the title's
+ 			// memory ran out as Liberty Island was explored, bugs.md ENG.62).
+ 			// One too large for a page keeps its own, which are drawn.
+-			lmtexture->AtlasPlace = Atlas.Allocate(lmtexture->Mip.Width, lmtexture->Mip.Height);
++			// Where the maps are kept apart (LightmapAtlas::Draw) it goes into
++			// its page later.
++			if (!apart)
++				lmtexture->AtlasPlace = Atlas.Allocate(lmtexture->Mip.Width, lmtexture->Mip.Height);
+ 			if (lmtexture->AtlasPlace.Page < 0)
+ 				lmtexture->Mip.Data.resize((size_t)lmtexture->Mip.Width * lmtexture->Mip.Height * sizeof(vec4));
+ 		}
+@@ -407,59 +410,13 @@ TextureInfo LightSystem::GetLightmap(UModel* model, int lightmapIndex, const Coo
+ 		lmtexture->LastStaticUpdate = lastStaticUpdate;
+ 		lmtexture->LastDynamicUpdate = lastDynamicUpdate;
+ 		lmtexture->MovingLightSet = movingSet;
+-		bRealtimeChanged = !updated.Empty();
+ 		cacheClock.Next(panel.CacheGetTime);
+ 	}
+ 	lmtexture->AskedFrame = FrameCounter;
+ 
+-	// The map's place in a shared page, found when it was first built at
+-	// its size: what changed written there from the scratch map it was just
+-	// built into, and the page drawn in its stead, at the map's place
+-	// (LightmapAtlas). A map too large for a page is drawn as it is.
+-	const LightmapAtlas::Place& place = lmtexture->AtlasPlace;
+-	if (place.Page >= 0)
+-	{
+-		LightmapRect written;
+-		if (bRealtimeChanged)
+-			Atlas.Write(place, BuildScratch, updated, written);
+-
+-		TextureInfo texinfo;
+-		texinfo.bRealtimeChanged = !written.Empty();
+-		texinfo.UpdateX = written.x0;
+-		texinfo.UpdateY = written.y0;
+-		texinfo.UpdateWidth = written.x1 - written.x0;
+-		texinfo.UpdateHeight = written.y1 - written.y0;
+-		texinfo.CacheID = Atlas.PageCacheID(place.Page);
+-		texinfo.Format = LightmapAtlas::PageFormat;
+-		texinfo.Mips = Atlas.PageMip(place.Page);
+-		texinfo.NumMips = 1;
+-		texinfo.USize = LightmapAtlas::PageSize;
+-		texinfo.VSize = LightmapAtlas::PageSize;
+-		texinfo.Pan = { lmindex.PanX - place.X * lmindex.UScale, lmindex.PanY - place.Y * lmindex.VScale };
+-		texinfo.UScale = lmindex.UScale;
+-		texinfo.VScale = lmindex.VScale;
+-		return texinfo;
+-	}
+-
+-	TextureInfo texinfo;
+-	texinfo.bRealtimeChanged = bRealtimeChanged;
+-	if (bRealtimeChanged && (updated.x1 - updated.x0 < lmtexture->Mip.Width || updated.y1 - updated.y0 < lmtexture->Mip.Height))
+-	{
+-		texinfo.UpdateX = updated.x0;
+-		texinfo.UpdateY = updated.y0;
+-		texinfo.UpdateWidth = updated.x1 - updated.x0;
+-		texinfo.UpdateHeight = updated.y1 - updated.y0;
+-	}
+-	texinfo.CacheID = cacheID;
+-	texinfo.Format = lmtexture->Format;
+-	texinfo.Mips = &lmtexture->Mip;
+-	texinfo.NumMips = 1;
+-	texinfo.USize = texinfo.Mips[0].Width;
+-	texinfo.VSize = texinfo.Mips[0].Height;
+-	texinfo.Pan = { lmindex.PanX, lmindex.PanY };
+-	texinfo.UScale = lmindex.UScale;
+-	texinfo.VScale = lmindex.VScale;
+-	return texinfo;
++	// Drawn from its place in a shared page, what changed written there from
++	// the scratch map it was just built into, or as it is
++	return Atlas.Draw(*lmtexture, BuildScratch, updated, cacheID, lmindex, FrameCounter, apart);
+ }
+ 
+ // A kept mover map built (GetLightmap's keptMover): the static map where the
+diff --git a/DXEngine/Light/LightmapAtlas.cpp b/DXEngine/Light/LightmapAtlas.cpp
+index b2e6d1cf..b439256c 100644
+--- a/DXEngine/Light/LightmapAtlas.cpp
++++ b/DXEngine/Light/LightmapAtlas.cpp
+@@ -2,7 +2,11 @@
+ #include "Precomp.h"
+ #include "LightmapAtlas.h"
+ #include "LightEffect.h"
++#include "LightSystem.h"
++#include "Packages/Engine/Resources/Level/UModel.h"
+ #include "Math/vec.h"
++#include "RenderDevice/RenderDevice.h"
++#include <cstring>
+ 
+ // A page's texel as LightmapAtlas::PageFormat holds it, made from a map's
+ // four floats: a texel itself, a row's run of them
+@@ -114,8 +118,142 @@ void LightmapAtlas::Write(const Place& place, const UnrealMipmap& map, const Lig
+ 	written = { place.X + x0, place.Y + y0, place.X + x1, place.Y + y1 };
+ }
+ 
++// The whole map written into its page, for the draws from the next frame on
++void LightmapAtlas::MoveIn(LightmapTexture& map, int frame)
++{
++	if (frame - MoveFrame >= MoveInterval)
++	{
++		MoveFrame = frame;
++		Moves = 0;
++	}
++	if (frame != MoveFrame || Moves >= MovesAtOnce)
++		return;
++
++	if (map.KeptPlace.Page < 0)
++		map.KeptPlace = Allocate(map.Mip.Width, map.Mip.Height);
++	if (map.KeptPlace.Page < 0)
++	{
++		map.TooLarge = true;
++		return;
++	}
++
++	LightmapRect written;
++	Write(map.KeptPlace, map.Mip, { 0, 0, map.Mip.Width, map.Mip.Height }, written);
++	int* unsent = Pages[map.KeptPlace.Page]->Unsent;
++	bool none = unsent[2] <= unsent[0];
++	unsent[0] = none ? written.x0 : std::min(unsent[0], written.x0);
++	unsent[1] = none ? written.y0 : std::min(unsent[1], written.y0);
++	unsent[2] = none ? written.x1 : std::max(unsent[2], written.x1);
++	unsent[3] = none ? written.y1 : std::max(unsent[3], written.y1);
++	map.MovedFrame = frame;
++	Moves++;
++}
++
++TextureInfo LightmapAtlas::Draw(LightmapTexture& map, const UnrealMipmap& scratch, const LightmapRect& changed, uint64_t cacheID, const LightMapIndex& index, int frame, bool apart)
++{
++	bool isChanged = !changed.Empty();
++	bool whole = false; // its own texture sent whole
++	int width = map.Mip.Width;
++	int height = map.Mip.Height;
++
++	if (apart)
++	{
++		if (isChanged)
++			map.ChangedFrame = frame;
++
++		if (map.AtlasPlace.Page >= 0 && isChanged)
++		{
++			// Out of its page: the texels it has there, and those just built
++			map.Mip.Data.resize((size_t)width * height * sizeof(vec4));
++			vec4* dest = (vec4*)map.Mip.Data.data();
++			const vec4* page = (const vec4*)Pages[map.AtlasPlace.Page]->Mip.Data.data();
++			for (int y = 0; y < height; y++)
++				std::memcpy(dest + (size_t)y * width, page + (size_t)(map.AtlasPlace.Y + y) * PageSize + map.AtlasPlace.X, width * sizeof(vec4));
++			const vec4* src = (const vec4*)scratch.Data.data();
++			for (int y = changed.y0; y < changed.y1; y++)
++				std::memcpy(dest + (size_t)y * width + changed.x0, src + (size_t)y * width + changed.x0, (changed.x1 - changed.x0) * sizeof(vec4));
++			map.KeptPlace = map.AtlasPlace;
++			map.AtlasPlace = {};
++			map.MovedFrame = -1;
++			map.LeftPage = true;
++			whole = true;
++		}
++		else if (map.AtlasPlace.Page < 0 && map.MovedFrame >= 0 && frame != map.MovedFrame)
++		{
++			// Written into its page in a frame before; drawn from there now,
++			// but where it changed since
++			if (map.ChangedFrame <= map.MovedFrame)
++			{
++				map.AtlasPlace = map.KeptPlace;
++				map.Mip.Data = {};
++			}
++			map.MovedFrame = -1;
++		}
++		else if (map.AtlasPlace.Page < 0 && map.MovedFrame < 0 && !map.TooLarge && frame - map.ChangedFrame >= (map.LeftPage ? ResettleFrames : SettleFrames))
++		{
++			MoveIn(map, frame);
++		}
++	}
++
++	TextureInfo texinfo;
++	texinfo.NumMips = 1;
++	texinfo.UScale = index.UScale;
++	texinfo.VScale = index.VScale;
++
++	const Place& place = map.AtlasPlace;
++	if (place.Page >= 0)
++	{
++		LightmapRect written;
++		if (apart)
++		{
++			// What the last moves wrote, by the page's first draw after them
++			int* unsent = Pages[place.Page]->Unsent;
++			if (frame != MoveFrame && unsent[2] > unsent[0])
++			{
++				written = { unsent[0], unsent[1], unsent[2], unsent[3] };
++				unsent[0] = unsent[1] = unsent[2] = unsent[3] = 0;
++			}
++		}
++		else if (isChanged)
++		{
++			Write(place, scratch, changed, written);
++		}
++
++		texinfo.bRealtimeChanged = !written.Empty();
++		texinfo.UpdateX = written.x0;
++		texinfo.UpdateY = written.y0;
++		texinfo.UpdateWidth = written.x1 - written.x0;
++		texinfo.UpdateHeight = written.y1 - written.y0;
++		texinfo.CacheID = PageCacheID(place.Page);
++		texinfo.Format = PageFormat;
++		texinfo.Mips = PageMip(place.Page);
++		texinfo.USize = PageSize;
++		texinfo.VSize = PageSize;
++		texinfo.Pan = { index.PanX - place.X * index.UScale, index.PanY - place.Y * index.VScale };
++		return texinfo;
++	}
++
++	texinfo.bRealtimeChanged = isChanged;
++	if (isChanged && !whole && (changed.x1 - changed.x0 < width || changed.y1 - changed.y0 < height))
++	{
++		texinfo.UpdateX = changed.x0;
++		texinfo.UpdateY = changed.y0;
++		texinfo.UpdateWidth = changed.x1 - changed.x0;
++		texinfo.UpdateHeight = changed.y1 - changed.y0;
++	}
++	texinfo.CacheID = cacheID;
++	texinfo.Format = map.Format;
++	texinfo.Mips = &map.Mip;
++	texinfo.USize = width;
++	texinfo.VSize = height;
++	texinfo.Pan = { index.PanX, index.PanY };
++	return texinfo;
++}
++
+ void LightmapAtlas::Clear()
+ {
++	MoveFrame = -1000000;
++	Moves = 0;
+ 	Pages.clear();
+ 	Generation++;
+ }
+diff --git a/DXEngine/Light/LightmapAtlas.h b/DXEngine/Light/LightmapAtlas.h
+index dc054258..40cac068 100644
+--- a/DXEngine/Light/LightmapAtlas.h
++++ b/DXEngine/Light/LightmapAtlas.h
+@@ -4,6 +4,9 @@
+ #include <memory>
+ 
+ struct LightmapRect;
++struct LightmapTexture;
++struct LightMapIndex;
++struct TextureInfo;
+ 
+ // The light maps in shared pages, many to a texture, so that the surfaces
+ // drawn with them make one batch where their other textures match. A
+@@ -36,6 +39,19 @@ public:
+ 	// meets an edge, written into its page: the page's rectangle written
+ 	void Write(const Place& place, const UnrealMipmap& map, const LightmapRect& changed, LightmapRect& written);
+ 
++	// The texture a map is drawn with this frame: its page, or its own.
++	// changed is the part just built, into scratch where the map has a place
++	// in a page, else into its own texels; empty for none.
++	//
++	// apart: on a device whose driver copies a texture the GPU still uses
++	// before it changes it (Mali's OpenGL ES), a page is copied whole for a
++	// map of a few texels, some 5 to 8 ms each. There a map is drawn from a
++	// texture of its own while it is new or changes, and goes into a page
++	// once it has held still, many maps at a time and seldom.
++	TextureInfo Draw(LightmapTexture& map, const UnrealMipmap& scratch, const LightmapRect& changed, uint64_t cacheID, const LightMapIndex& index, int frame, bool apart);
++
++	enum { SettleFrames = 90, ResettleFrames = 600, MoveInterval = 60, MovesAtOnce = 64 };
++
+ 	UnrealMipmap* PageMip(int page) { return &Pages[page]->Mip; }
+ 	uint64_t PageCacheID(int page) const { return Pages[page]->CacheID; }
+ 
+@@ -55,8 +71,15 @@ private:
+ 		Array<Shelf> Shelves;
+ 		int Top = 0;
+ 		uint64_t CacheID = 0;
++		// What the moves wrote that no draw has sent yet: x0, y0, x1, y1
++		int Unsent[4] = { 0, 0, 0, 0 };
+ 	};
+ 
++	void MoveIn(LightmapTexture& map, int frame);
++
++	int MoveFrame = -1000000; // the frame maps last moved into pages
++	int Moves = 0;
++
+ 	Array<std::unique_ptr<Page>> Pages;
+ 	uint32_t Generation = 0;
+ };
+diff --git a/DXEngine/RenderDevice/OpenGL/GLRenderDevice.cpp b/DXEngine/RenderDevice/OpenGL/GLRenderDevice.cpp
+index dcae5c8f..b46771e7 100644
+--- a/DXEngine/RenderDevice/OpenGL/GLRenderDevice.cpp
++++ b/DXEngine/RenderDevice/OpenGL/GLRenderDevice.cpp
+@@ -75,6 +75,7 @@ bool GLRenderDevice::Init(int NewX, int NewY, bool Fullscreen)
+ 		// "OpenGL ES 3.2 <driver>"; the desktop one as "4.6 (Core Profile) ...".
+ 		const GLubyte* version = glGetString(GL_VERSION);
+ 		IsGLES = version && strncmp((const char*)version, "OpenGL ES", 9) == 0;
++		CopiesTexturesInUse = IsGLES && !std::getenv("DXE_LIGHTMAP_PAGES"); // set: every light map in the pages, as before
+ 		if (IsGLES)
+ 			LogMessage(std::string("GLDrv: OpenGL ES context, ") + (const char*)version);
+ 
+@@ -762,6 +763,9 @@ void GLRenderDevice::CreateScenePass()
+ 	ScenePass.VertexBuffer = CreateBuffer(GL_ARRAY_BUFFER, GL_STREAM_DRAW, nullptr, SceneVertexBufferSize * sizeof(GLSceneVertex), "ScenePass.VertexBuffer");
+ 	ScenePass.IndexBuffer = CreateBuffer(GL_ELEMENT_ARRAY_BUFFER, GL_STREAM_DRAW, nullptr, SceneIndexBufferSize * sizeof(uint32_t), "ScenePass.IndexBuffer");
+ 	ScenePass.ConstantBuffer = CreateBuffer(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, nullptr, sizeof(GLScenePushConstants), "ScenePass.ConstantBuffer");
++	glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &UniformAlignment);
++	UniformAlignment = std::max(UniformAlignment, 1);
++	ConstantStride = (sizeof(GLScenePushConstants) + UniformAlignment - 1) / UniformAlignment * UniformAlignment;
+ 
+ 	ScenePass.InputLayout = std::make_shared<GLInputLayout>();
+ 	glBindVertexArray(ScenePass.InputLayout->Handle);
+@@ -1063,6 +1067,11 @@ void GLRenderDevice::TakeBloom()
+ 	DrawBatches();
+ 	SetClipDistance(false);
+ 	ClipDiscardOn = false;
++	if (!SceneNodes.empty())
++	{
++		SceneNodes.back().ClipDistance = false;
++		SceneNodes.back().ClipDiscard = false;
++	}
+ 
+ 	glBindFramebuffer(GL_READ_FRAMEBUFFER, SceneBuffers.Framebuffer->Handle);
+ 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, SceneBuffers.PPFramebuffer[0]->Handle);
+@@ -1079,7 +1088,7 @@ void GLRenderDevice::TakeBloom()
+ 	GLBuffer* cbs[1] = { ScenePass.ConstantBuffer.get() };
+ 	SetUniformBuffers(0, 1, cbs);
+ 	SetRasterizerState(ScenePass.RasterizerState[SceneBuffers.Multisample > 1].get());
+-	SetViewport(SceneViewport);
++	BoundNode = NoNode;
+ 	ForgetDrawState();
+ }
+ 
+@@ -1270,7 +1279,8 @@ void GLRenderDevice::Flush(bool AllowPrecache)
+ 		PrecacheOnFlip = 1;
+ }
+ 
+-void GLRenderDevice::MapVertices(bool nextBuffer)
++// The staging arrays from their start
++void GLRenderDevice::MapVertices()
+ {
+ 	if (StagingVertices.empty())
+ 	{
+@@ -1278,23 +1288,10 @@ void GLRenderDevice::MapVertices(bool nextBuffer)
+ 		StagingIndexes.resize(SceneIndexBufferSize);
+ 	}
+ 
+-	if (nextBuffer)
+-	{
+-		// Orphan both stores: the previous frame's draws keep their copy
+-		// alive while the new frame writes from the start of fresh ones.
+-		glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
+-		glBufferData(GL_ARRAY_BUFFER, SceneVertexBufferSize * sizeof(GLSceneVertex), nullptr, GL_STREAM_DRAW);
+-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
+-		glBufferData(GL_ELEMENT_ARRAY_BUFFER, SceneIndexBufferSize * sizeof(uint32_t), nullptr, GL_STREAM_DRAW);
+-		// The batch starts with them: a start left past 0 queued a batch
+-		// ending before it, a negative count for glDrawElements
+-		GLSceneVertexPos = 0;
+-		SceneIndexPos = 0;
+-		Batch.SceneIndexStart = 0;
+-		UploadedVertexPos = 0;
+-		UploadedIndexPos = 0;
+-		Stats.BuffersUsed++;
+-	}
++	GLSceneVertexPos = 0;
++	SceneIndexPos = 0;
++	Batch.SceneIndexStart = 0;
++	Batch.SceneVertexStart = 0;
+ 
+ 	SceneVertices = StagingVertices.data();
+ 	SceneIndexes = StagingIndexes.data();
+@@ -1302,8 +1299,8 @@ void GLRenderDevice::MapVertices(bool nextBuffer)
+ 
+ void GLRenderDevice::UnmapVertices()
+ {
+-	// The staging arrays replaced the mapped buffers; the upload of what was
+-	// written happens per flush in DrawBatches.
++	// The staging arrays replaced the mapped buffers; what was written goes
++	// up in DrawBatches.
+ }
+ 
+ void GLRenderDevice::SetLODBias(float bias)
+@@ -1372,6 +1369,7 @@ void GLRenderDevice::Lock(vec4 InFlashScale, vec4 InFlashFog, vec4 ScreenClear)
+ 
+ 	// The frame's counts begin again (GetFrameStats)
+ 	Stats = {};
++	Submit = {};
+ 	DrawTimes = {};
+ 	Textures->CacheStats.BeginFrame();
+ 
+@@ -1447,7 +1445,11 @@ void GLRenderDevice::Lock(vec4 InFlashScale, vec4 InFlashFog, vec4 ScreenClear)
+ 	SetUniformBuffers(0, 1, cbs);
+ 	SetRasterizerState(ScenePass.RasterizerState[SceneBuffers.Multisample > 1].get());
+ 
+-	MapVertices(true);
++	QueuedBatches.clear();
++	SceneNodes.clear();
++	SceneViewport = viewport; // the whole scene, until SetSceneNode
++	PushSceneNode(false, false);
++	MapVertices();
+ 
+ 	IsLocked = true;
+ 	ForgetDrawState();
+@@ -1492,10 +1494,6 @@ void GLRenderDevice::Unlock(bool Blit)
+ 
+ 	LogFrameGLErrors("Drawing failed");
+ 
+-	Batch.SceneIndexStart = 0;
+-	GLSceneVertexPos = 0;
+-	SceneIndexPos = 0;
+-
+ 	SetClipDistance(false);
+ 	ClipDiscardOn = false;
+ 
+@@ -2032,6 +2030,8 @@ void GLRenderDevice::ClearZ()
+ 
+ void GLRenderDevice::ReadPixels(TextureColor* Pixels)
+ {
++	if (IsLocked)
++		DrawBatches();
+ 	UnmapVertices();
+ 	SetClipDistance(false);
+ 
+@@ -2139,7 +2139,7 @@ void GLRenderDevice::ReadPixels(TextureColor* Pixels)
+ 	ForgetDrawState();
+ 
+ 	if (IsLocked)
+-		MapVertices(false);
++		MapVertices();
+ }
+ 
+ void GLRenderDevice::EndFlash()
+@@ -2148,7 +2148,7 @@ void GLRenderDevice::EndFlash()
+ 		return;
+ 	if (FlashScale != vec4(0.5f, 0.5f, 0.5f, 0.0f) || FlashFog != vec4(0.0f, 0.0f, 0.0f, 0.0f))
+ 	{
+-		DrawBatches();
++		AddDrawBatch();
+ 
+ 		vec4 color(FlashFog.x, FlashFog.y, FlashFog.z, 1.0f - std::min(FlashScale.x * 2.0f, 1.0f));
+ 		vec2 zero2(0.0f);
+@@ -2157,7 +2157,7 @@ void GLRenderDevice::EndFlash()
+ 		SceneConstants.ObjectToView = mat4::identity();
+ 		SceneConstants.NearClip = vec4(0.0f, 0.0f, 0.0f, 0.0f);
+ 
+-		SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, ScenePass.ConstantBuffer.get(), &SceneConstants, sizeof(GLScenePushConstants));
++		PushSceneNode(SceneNodes.back().ClipDistance, SceneNodes.back().ClipDiscard);
+ 
+ 		SetPipeline(PF_Highlighted);
+ 		SetDescriptorSet(0);
+@@ -2190,7 +2190,7 @@ void GLRenderDevice::EndFlash()
+ 			UseVertices(4, 6);
+ 		}
+ 
+-		DrawBatches();
++		AddDrawBatch();
+ 		if (CurrentFrame)
+ 			SetSceneNode(CurrentFrame);
+ 	}
+@@ -2198,7 +2198,7 @@ void GLRenderDevice::EndFlash()
+ 
+ void GLRenderDevice::SetSceneNode(SceneNode* Frame)
+ {
+-	DrawBatches();
++	AddDrawBatch();
+ 
+ 	CurrentFrame = Frame;
+ 	Aspect = Frame->FY / Frame->FX;
+@@ -2216,7 +2216,6 @@ void GLRenderDevice::SetSceneNode(SceneNode* Frame)
+ 	SceneViewport.Height = (float)Frame->Y;
+ 	SceneViewport.MinDepth = 0.1f;
+ 	SceneViewport.MaxDepth = 1.0f;
+-	SetViewport(SceneViewport);
+ 
+ 	SceneConstants.ObjectToProjection = PolygonShift(Frame) * mat4::frustum(-RProjZ, RProjZ, -Aspect * RProjZ, Aspect * RProjZ, 1.0f, 32768.0f, handedness::left, clipzrange::negative_positive_w);
+ 
+@@ -2230,13 +2229,10 @@ void GLRenderDevice::SetSceneNode(SceneNode* Frame)
+ 	// A mirror's frame is clipped at the mirror's plane, its NearClip, as
+ 	// the Vulkan device clips it -- by a clip distance, or without one by the
+ 	// programs' clip twins; any other frame keeps the default, the clip off,
+-	// so the main frame is drawn as before. The draws queued before are
+-	// drawn above, with the last frame's.
++	// so the main frame is drawn as before. The draws queued before
++	// keep the last frame's.
+ 	bool mirror = Frame->NearClip != vec4(0.0f, 0.0f, 1.0f, -1.0f);
+-	SetClipDistance(ClipDistance && mirror);
+-	ClipDiscardOn = ClipDiscard && mirror;
+-
+-	SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, ScenePass.ConstantBuffer.get(), &SceneConstants, sizeof(GLScenePushConstants));
++	PushSceneNode(ClipDistance && mirror, ClipDiscard && mirror);
+ }
+ 
+ // The post-process passes and the present write no clip distance, which an
+@@ -2359,6 +2355,7 @@ void GLRenderDevice::PrecacheTexture(TextureInfo& Info, uint32_t PolyFlags)
+ 
+ void GLRenderDevice::ClearTextureCache()
+ {
++	DrawBatches(); // the queued draws point at the textures
+ 	Textures->ClearCache();
+ 	ForgetDrawState();
+ }
+@@ -2378,41 +2375,110 @@ void GLRenderDevice::AddDrawBatch()
+ 	if (Batch.SceneIndexStart != SceneIndexPos)
+ 	{
+ 		Batch.SceneIndexEnd = SceneIndexPos;
+-		QueuedBatches.push_back(Batch);
++		Batch.SceneVertexEnd = GLSceneVertexPos;
++		// One draw with the last where it goes on with the same state
++		DrawBatchEntry* last = QueuedBatches.empty() ? nullptr : &QueuedBatches.back();
++		if (last && last->SceneIndexEnd == Batch.SceneIndexStart && last->Node == Batch.Node && last->Pipeline == Batch.Pipeline &&
++			last->Tex == Batch.Tex && last->Lightmap == Batch.Lightmap && last->Detailtex == Batch.Detailtex && last->Macrotex == Batch.Macrotex &&
++			last->TexSamplerMode == Batch.TexSamplerMode && last->DetailtexSamplerMode == Batch.DetailtexSamplerMode && last->MacrotexSamplerMode == Batch.MacrotexSamplerMode &&
++			std::memcmp(last->BlendConstants, Batch.BlendConstants, sizeof(Batch.BlendConstants)) == 0)
++		{
++			last->SceneIndexEnd = Batch.SceneIndexEnd;
++			last->SceneVertexEnd = Batch.SceneVertexEnd;
++		}
++		else
++		{
++			QueuedBatches.push_back(Batch);
++		}
+ 		Batch.SceneIndexStart = SceneIndexPos;
++		Batch.SceneVertexStart = GLSceneVertexPos;
+ 	}
+ }
+ 
+-void GLRenderDevice::DrawBatches(bool nextBuffer)
++// The scene constants, viewport and clip of SceneConstants and SceneViewport
++// for the draws from here on; the same as the last ones queue no new node
++void GLRenderDevice::PushSceneNode(bool clipDistance, bool clipDiscard)
++{
++	SceneNodeState node;
++	node.Constants = SceneConstants;
++	node.Viewport = SceneViewport;
++	node.ClipDistance = clipDistance;
++	node.ClipDiscard = clipDiscard;
++	if (!SceneNodes.empty())
++	{
++		const SceneNodeState& last = SceneNodes.back();
++		if (std::memcmp(&last.Constants, &node.Constants, sizeof(GLScenePushConstants)) == 0 &&
++			std::memcmp(&last.Viewport, &node.Viewport, sizeof(GLViewport)) == 0 &&
++			last.ClipDistance == node.ClipDistance && last.ClipDiscard == node.ClipDiscard)
++		{
++			Batch.Node = SceneNodes.size() - 1;
++			return;
++		}
++	}
++	SceneNodes.push_back(node);
++	Batch.Node = SceneNodes.size() - 1;
++}
++
++void GLRenderDevice::BindSceneNode(size_t index)
++{
++	const SceneNodeState& node = SceneNodes[index];
++	glBindBufferRange(GL_UNIFORM_BUFFER, 0, ScenePass.ConstantBuffer->Handle, (GLintptr)(index * ConstantStride), sizeof(GLScenePushConstants));
++	SetClipDistance(node.ClipDistance);
++	ClipDiscardOn = node.ClipDiscard;
++	BoundNode = index;
++}
++
++void GLRenderDevice::DrawQueuedUses(GLCachedTexture* tex)
++{
++	auto uses = [tex](const DrawBatchEntry& entry)
++	{
++		return entry.Tex == tex || entry.Lightmap == tex || entry.Macrotex == tex || entry.Detailtex == tex;
++	};
++	bool used = Batch.SceneIndexStart != SceneIndexPos && uses(Batch);
++	for (size_t i = 0; i < QueuedBatches.size() && !used; i++)
++		used = uses(QueuedBatches[i]);
++	if (used)
++		DrawBatches();
++}
++
++void GLRenderDevice::DrawBatches()
+ {
+ 	if (Exited)
+ 		return; // a frame may still be in flight when the engine tears us down (the intro ends mid-frame)
+ 
+-	// Nothing queued and nothing written since the last flush: nothing to
+-	// upload or draw. SetSceneNode flushes per BSP node, hundreds a frame.
+-	if (!nextBuffer && QueuedBatches.empty() && Batch.SceneIndexStart == SceneIndexPos)
++	AddDrawBatch();
++	if (QueuedBatches.empty())
+ 		return;
+ 
+-	AddDrawBatch();
+-
+-	// Upload what the draw code wrote since the last flush, then draw it.
+-	if (GLSceneVertexPos > UploadedVertexPos || SceneIndexPos > UploadedIndexPos)
+-	{
+-		glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
+-		glBufferSubData(GL_ARRAY_BUFFER, UploadedVertexPos * sizeof(GLSceneVertex), (GLSceneVertexPos - UploadedVertexPos) * sizeof(GLSceneVertex), StagingVertices.data() + UploadedVertexPos);
+-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
+-		glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, UploadedIndexPos * sizeof(uint32_t), (SceneIndexPos - UploadedIndexPos) * sizeof(uint32_t), StagingIndexes.data() + UploadedIndexPos);
+-		UploadedVertexPos = GLSceneVertexPos;
+-		UploadedIndexPos = SceneIndexPos;
+-	}
++	auto start = std::chrono::steady_clock::now();
+ 
++	// Each buffer's data in a store of its own: the draws before keep theirs
++	glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
++	glBufferData(GL_ARRAY_BUFFER, GLSceneVertexPos * sizeof(GLSceneVertex), StagingVertices.data(), GL_STREAM_DRAW);
++	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
++	glBufferData(GL_ELEMENT_ARRAY_BUFFER, SceneIndexPos * sizeof(uint32_t), StagingIndexes.data(), GL_STREAM_DRAW);
++	StagingConstants.resize(SceneNodes.size() * ConstantStride);
++	for (size_t i = 0; i < SceneNodes.size(); i++)
++		std::memcpy(StagingConstants.data() + i * ConstantStride, &SceneNodes[i].Constants, sizeof(GLScenePushConstants));
++	glBindBuffer(GL_UNIFORM_BUFFER, ScenePass.ConstantBuffer->Handle);
++	glBufferData(GL_UNIFORM_BUFFER, StagingConstants.size(), StagingConstants.data(), GL_STREAM_DRAW);
++
++	BoundNode = NoNode;
++	DrawViewportSet = false;
+ 	for (const DrawBatchEntry& entry : QueuedBatches)
+ 		DrawEntry(entry);
+ 	QueuedBatches.clear();
+ 
+-	MapVertices(nextBuffer);
++	Submit.Time += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
++	Submit.Count++;
++	Submit.Nodes += (int)SceneNodes.size();
+ 
+-	Batch.SceneIndexStart = SceneIndexPos;
++	// The current node goes on, with the arrays from their start
++	SceneNodes.front() = SceneNodes.back();
++	SceneNodes.resize(1);
++	BoundNode = NoNode;
++	Batch.Node = 0;
++	MapVertices();
+ }
+ 
+ void GLRenderDevice::DrawEntry(const DrawBatchEntry& entry)
+@@ -2430,16 +2496,24 @@ void GLRenderDevice::DrawEntry(const DrawBatchEntry& entry)
+ 	GLSampler* samplers[4] =
+ 	{
+ 		ScenePass.Samplers[entry.TexSamplerMode].get(),
+-		ScenePass.Samplers[0].get(),
++		// A light map with a texture of its own (LightmapAtlas::Draw) ends at
++		// its edge texel, as one in a page does at its border
++		ScenePass.Samplers[CopiesTexturesInUse ? 2 : 0].get(),
+ 		ScenePass.Samplers[entry.MacrotexSamplerMode].get(),
+ 		ScenePass.Samplers[entry.DetailtexSamplerMode].get()
+ 	};
+ 
+-	if (SceneViewport.MinDepth != entry.Pipeline->MinDepth || SceneViewport.MaxDepth != entry.Pipeline->MaxDepth)
++	if (entry.Node != BoundNode)
++		BindSceneNode(entry.Node);
++
++	GLViewport viewport = SceneNodes[entry.Node].Viewport;
++	viewport.MinDepth = entry.Pipeline->MinDepth;
++	viewport.MaxDepth = entry.Pipeline->MaxDepth;
++	if (!DrawViewportSet || std::memcmp(&DrawViewport, &viewport, sizeof(GLViewport)) != 0)
+ 	{
+-		SceneViewport.MinDepth = entry.Pipeline->MinDepth;
+-		SceneViewport.MaxDepth = entry.Pipeline->MaxDepth;
+-		SetViewport(SceneViewport);
++		SetViewport(viewport);
++		DrawViewport = viewport;
++		DrawViewportSet = true;
+ 	}
+ 
+ 	// Only the state that differs from the last draw's (DrawState)
+@@ -2509,7 +2583,9 @@ void GLRenderDevice::DrawEntry(const DrawBatchEntry& entry)
+ 	}
+ 	DrawState.Valid = true;
+ 
+-	glDrawElements(entry.Pipeline->PrimitiveTopology, (GLsizei)icount, GL_UNSIGNED_INT, (void*)(entry.SceneIndexStart * sizeof(uint32_t)));
++	// The vertices' range given: a driver that shades by it (Mali's) need not
++	// read the indices for it
++	glDrawRangeElements(entry.Pipeline->PrimitiveTopology, (GLuint)entry.SceneVertexStart, (GLuint)(entry.SceneVertexEnd - 1), (GLsizei)icount, GL_UNSIGNED_INT, (void*)(entry.SceneIndexStart * sizeof(uint32_t)));
+ 	Stats.DrawCalls++;
+ }
+ 
+diff --git a/DXEngine/RenderDevice/OpenGL/GLRenderDevice.h b/DXEngine/RenderDevice/OpenGL/GLRenderDevice.h
+index 5a09382c..117910db 100644
+--- a/DXEngine/RenderDevice/OpenGL/GLRenderDevice.h
++++ b/DXEngine/RenderDevice/OpenGL/GLRenderDevice.h
+@@ -186,13 +186,16 @@ public:
+ 		ScenePipelineState LinePipeline[2];
+ 	} ScenePass;
+ 
+-	static const int SceneVertexBufferSize = 16 * 1024;
+-	static const int SceneIndexBufferSize = 32 * 1024;
++	static const int SceneVertexBufferSize = 64 * 1024;
++	static const int SceneIndexBufferSize = 128 * 1024;
+ 
+ 	struct DrawBatchEntry
+ 	{
+ 		size_t SceneIndexStart = 0;
+ 		size_t SceneIndexEnd = 0;
++		size_t SceneVertexStart = 0; // the vertices its indices are within
++		size_t SceneVertexEnd = 0;
++		size_t Node = 0; // its scene node, in SceneNodes
+ 		ScenePipelineState* Pipeline = nullptr;
+ 		GLCachedTexture* Tex = nullptr;
+ 		GLCachedTexture* Lightmap = nullptr;
+@@ -204,6 +207,26 @@ public:
+ 		float BlendConstants[4] = {};
+ 	} Batch;
+ 	std::vector<DrawBatchEntry> QueuedBatches;
++
++	// What a scene node sets for the draws after it (SetSceneNode)
++	struct SceneNodeState
++	{
++		GLScenePushConstants Constants = {};
++		GLViewport Viewport = {};
++		bool ClipDistance = false;
++		bool ClipDiscard = false;
++	};
++	std::vector<SceneNodeState> SceneNodes; // the queued draws', the last the current one
++	static const size_t NoNode = ~(size_t)0;
++	size_t BoundNode = NoNode; // the one GL's state is set for while drawing
++	GLint UniformAlignment = 256;
++	size_t ConstantStride = 256;
++	std::vector<uint8_t> StagingConstants;
++	void PushSceneNode(bool clipDistance, bool clipDiscard);
++	void BindSceneNode(size_t node);
++	// Before a texture's image changes: the draws queued with it drawn, with
++	// the image they were queued for
++	void DrawQueuedUses(GLCachedTexture* tex);
+ 	GLCachedTexture* nulltex = nullptr;
+ 
+ 	// The state the scene's draws last set (DrawEntry), so that a draw sets
+@@ -227,11 +250,13 @@ public:
+ 	void ForgetDrawState() { DrawState.Valid = false; }
+ 	void ForgetBoundTexture() { DrawState.Textures[0] = ~0u; }
+ 
+-	// The draw code writes into CPU staging arrays; every flush uploads the
+-	// range written since the last one (glBufferSubData) and draws it.
+-	// Mapping the buffers instead costs a glMapBufferRange/glUnmapBuffer of
+-	// their whole unused tails at every flush (GL cannot unmap partially):
+-	// most of a frame on a driver without glBufferStorage (the GE8300's).
++	// The draw code writes into CPU staging arrays and queues its draws, each
++	// with the scene node it belongs to, until something has to see them
++	// drawn (DrawBatches): the frame's end, a depth clear, the bloom, a queued
++	// texture changed, or the arrays full. Then all of it goes up at once,
++	// each buffer's store replaced by its data (glBufferData), and is drawn.
++	// The nodes come hundreds of times a frame; uploads at each of them were
++	// most of the frame on Mali's driver.
+ 	std::vector<GLSceneVertex> StagingVertices;
+ 	std::vector<uint32_t> StagingIndexes;
+ 	GLSceneVertex* SceneVertices = nullptr;
+@@ -239,9 +264,6 @@ public:
+ 
+ 	uint32_t* SceneIndexes = nullptr;
+ 	size_t SceneIndexPos = 0;
+-	size_t UploadedVertexPos = 0;
+-	size_t UploadedIndexPos = 0;
+-
+ 	struct
+ 	{
+ 		std::shared_ptr<GLVertexShader> PPStep;
+@@ -344,7 +366,7 @@ private:
+ 	void SetDescriptorSet(uint32_t polyflags, const ComplexSurfaceInfo& info);
+ 
+ 	void AddDrawBatch();
+-	void DrawBatches(bool nextBuffer = false);
++	void DrawBatches();
+ 	void DrawEntry(const DrawBatchEntry& entry);
+ 
+ 	struct VertexReserveInfo
+@@ -366,7 +388,7 @@ private:
+ 			if (vcount > (size_t)SceneVertexBufferSize || icount > (size_t)SceneIndexBufferSize)
+ 				return { nullptr, nullptr, 0 };
+ 
+-			DrawBatches(true);
++			DrawBatches();
+ 		}
+ 
+ 		return { SceneVertices + GLSceneVertexPos, SceneIndexes + SceneIndexPos, (uint32_t)GLSceneVertexPos };
+@@ -396,7 +418,7 @@ private:
+ 	GLPresentPushConstants GetGLPresentPushConstants();
+ 
+ 	bool VerticesMapped() const { return SceneVertices && SceneIndexes; }
+-	void MapVertices(bool nextBuffer);
++	void MapVertices();
+ 	void UnmapVertices();
+ 
+ 	void SetViewport(const GLViewport& viewport);
+@@ -419,6 +441,8 @@ private:
+ 	float RFY2 = 0.0f;
+ 	GLScenePushConstants SceneConstants = {};
+ 	GLViewport SceneViewport = {};
++	GLViewport DrawViewport = {}; // the one set in GL while the queue is drawn
++	bool DrawViewportSet = false;
+ 
+ 	bool IsLocked = false;
+ 	std::set<std::string> LoggedGLErrors; // LogFrameGLErrors' lines, each said once
+diff --git a/DXEngine/RenderDevice/OpenGL/GLTextureManager.cpp b/DXEngine/RenderDevice/OpenGL/GLTextureManager.cpp
+index aa9d560a..b37dcfff 100644
+--- a/DXEngine/RenderDevice/OpenGL/GLTextureManager.cpp
++++ b/DXEngine/RenderDevice/OpenGL/GLTextureManager.cpp
+@@ -29,6 +29,7 @@ void GLTextureManager::UpdateTextureRect(TextureInfo* info, int x, int y, int w,
+ 	GLCachedTexture* tex = GetFromCache(info->CacheID);
+ 	if (tex)
+ 	{
++		renderer->DrawQueuedUses(tex);
+ 		CacheStats.Upload(tex->Stat, *info, false, [&] { renderer->Uploads->UploadTextureRect(tex, *info, x, y, w, h, tex->Masked); });
+ 		info->bRealtimeChanged = 0;
+ 	}
+@@ -57,6 +58,7 @@ GLCachedTexture* GLTextureManager::GetTexture(TextureInfo* info, bool masked)
+ 		info->bRealtimeChanged = 0;
+ 		if (tex)
+ 		{
++			renderer->DrawQueuedUses(tex);
+ 			if (info->UpdateWidth > 0)
+ 			{
+ 				CacheStats.Upload(tex->Stat, *info, false, [&] { renderer->Uploads->UploadTextureRect(tex, *info, info->UpdateX, info->UpdateY, info->UpdateWidth, info->UpdateHeight, tex->Masked); });
+diff --git a/DXEngine/RenderDevice/RenderDevice.h b/DXEngine/RenderDevice/RenderDevice.h
+index 2939d825..a3d33a69 100644
+--- a/DXEngine/RenderDevice/RenderDevice.h
++++ b/DXEngine/RenderDevice/RenderDevice.h
+@@ -194,6 +194,15 @@ public:
+ 	};
+ 	virtual FrameDrawStats GetFrameStats() const { return {}; }
+ 
++	// The frame's queued draws handed to GL: how many times, the scene nodes
++	// among them and the time it took (the GL device's; the PERF lines)
++	struct
++	{
++		int Count = 0;
++		int Nodes = 0;
++		double Time = 0.0;
++	} Submit;
++
+ 	// While STAT HARDWARE is shown (the render sets it before each Lock), the
+ 	// time each kind of draw takes in the device, as D3DDrv times its
+ 	// DrawComplexSurface, DrawGouraudPolygon and DrawTile (0x10003941,
+@@ -281,6 +290,10 @@ public:
+ 
+ 	Widget* Viewport = nullptr;
+ 	bool PrecacheOnFlip = false;
++	// The driver copies a whole texture the GPU still uses before it changes
++	// part of it: the light maps that change are kept out of the shared
++	// pages (LightmapAtlas::Draw)
++	bool CopiesTexturesInUse = false;
+ 	float Brightness = 0.5f;
+ 	// The display gamma a brightness gives: GammaScale x Brightness. Deus
+ 	// Ex's D3DDrv makes it 2.5, so 0.4 is neutral (dx-reverse-info's
+-- 
+2.34.1
+

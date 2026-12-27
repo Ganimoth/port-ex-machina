@@ -1,0 +1,207 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ganimoth <143072466+Ganimoth@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:03:08 +0100
+Subject: [PATCH] PortMaster: an FPS display, full clocks and a performance log
+ in Deus Ex.sh
+
+DEUSEX_SHOW_FPS shows FPS on the screen, off by default. DEUSEX_PERFORMANCE
+holds the CPU's, GPU's and memory's governors at performance while the game
+runs and puts them back after, on by default. DEUSEX_PERF_LOG writes clocks,
+temperature, the busiest threads and the engine's frame times (DXEngine's
+DXE_PERF_FILE) to perf.txt, off by default.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ ports/portmaster/package/Deus Ex.sh     | 118 ++++++++++++++++++++++++
+ ports/portmaster/package/README.md      |  10 ++
+ ports/portmaster/package/stats/fps.txt  |   1 +
+ ports/portmaster/package/stats/full.txt |   3 +
+ ports/portmaster/port.sh                |   1 +
+ 5 files changed, 133 insertions(+)
+ create mode 100644 ports/portmaster/package/stats/fps.txt
+ create mode 100644 ports/portmaster/package/stats/full.txt
+
+diff --git a/ports/portmaster/package/Deus Ex.sh b/ports/portmaster/package/Deus Ex.sh
+index c84b46d..dd11fc6 100644
+--- a/ports/portmaster/package/Deus Ex.sh	
++++ b/ports/portmaster/package/Deus Ex.sh	
+@@ -37,9 +37,127 @@ export SDL_GAMECONTROLLERCONFIG="$sdl_controllerconfig"
+ 
+ chmod +x "$GAMEDIR/deusex.aarch64" "$GAMEDIR/DXEngine" "$GAMEDIR/dxl-cli"
+ 
++# --- FPS display ----------------------------------------------------------------------------------
++# DEUSEX_SHOW_FPS  0 (default): none;  1: FPS and frame time, a line at the bottom of the screen
++#                  2: also where the frame's time goes, and the memory used
++# It appears about 5 seconds after the game starts. The commands are in the stats folder.
++DEUSEX_SHOW_FPS=${DEUSEX_SHOW_FPS:-0}
++
++case "$DEUSEX_SHOW_FPS" in
++  1) stats_file="$GAMEDIR/stats/fps.txt" ;;
++  2) stats_file="$GAMEDIR/stats/full.txt" ;;
++  *) stats_file="" ;;
++esac
++if [ -n "$stats_file" ]; then
++  # DXLauncher splits these words as a shell would, hence the inner quotes
++  export DXL_ENGINE_ARGS="${DXL_ENGINE_ARGS:+$DXL_ENGINE_ARGS }\"--timeline=$stats_file\""
++  echo "FPS display: $stats_file"
++fi
++
++# --- Full clocks ----------------------------------------------------------------------------------
++# DEUSEX_PERFORMANCE  1 (default): every CPU core on, and the CPU, GPU and memory held at the highest
++#                     clock the firmware allows while the game runs, all put back afterwards (its
++#                     own limits stay; uses more battery);  0: the firmware's own way
++# DEUSEX_PERF_LOG     0 (default): nothing;  1: perf.txt says every 10 seconds the clocks, the
++#                     temperature and how busy the game's threads are, and each second a PERF line
++#                     from the engine: the renderer that draws, FPS and frame times in ms; afterwards
++#                     the last game's logs are copied beside it (last-run.log, engine-log.txt)
++DEUSEX_PERFORMANCE=${DEUSEX_PERFORMANCE:-1}
++DEUSEX_PERF_LOG=${DEUSEX_PERF_LOG:-0}
++
++CLOCK_FILES=()
++CLOCK_VALUES=()
++
++# Writes a value to a clock setting, and remembers the old one
++set_clock() {
++  local file="$1" value="$2" old
++  [ -e "$file" ] || return 0
++  old=$(cat "$file" 2>/dev/null)
++  if [ -z "$old" ] || [ -z "$value" ] || [ "$old" = "$value" ]; then return 0; fi
++  echo "$value" 2>/dev/null | $ESUDO tee "$file" >/dev/null 2>&1
++  if [ "$(cat "$file" 2>/dev/null)" = "$value" ]; then
++    CLOCK_FILES+=("$file")
++    CLOCK_VALUES+=("$old")
++    echo "clocks: $file: $old -> $value"
++  else
++    echo "clocks: $file: $old, could not set $value"
++  fi
++}
++
++full_clocks() {
++  local dir
++  for dir in /sys/devices/system/cpu/cpu[0-9]*; do set_clock "$dir/online" 1; done
++  for dir in /sys/devices/system/cpu/cpufreq/policy[0-9]*; do
++    set_clock "$dir/scaling_governor" performance
++  done
++  # The GPU and, where the firmware lets it be set, the memory
++  for dir in /sys/class/devfreq/*; do
++    grep -qw performance "$dir/available_governors" 2>/dev/null && set_clock "$dir/governor" performance
++  done
++}
++
++# The last changed first
++restore_clocks() {
++  local i
++  for ((i = ${#CLOCK_FILES[@]} - 1; i >= 0; i--)); do
++    echo "${CLOCK_VALUES[$i]}" 2>/dev/null | $ESUDO tee "${CLOCK_FILES[$i]}" >/dev/null 2>&1
++  done
++  CLOCK_FILES=()
++  CLOCK_VALUES=()
++}
++
++read_all() { cat "$@" 2>/dev/null | tr '\n' ' '; }
++
++# "<thread id> <CPU time so far> <name>" for each thread of a process
++thread_times() {
++  cat /proc/"$1"/task/*/stat 2>/dev/null | awk '{
++    id = $1; name = $0; sub(/^[^(]*\(/, "", name); sub(/\)[^)]*$/, "", name); gsub(/ /, "_", name)
++    rest = $0; sub(/^.*\) /, "", rest); split(rest, f, " "); print id, f[12] + f[13], name }'
++}
++
++perf_log() {
++  local pid before after t0 t1
++  echo "CPU cores on: $(cat /sys/devices/system/cpu/online 2>/dev/null), highest clock: $(read_all /sys/devices/system/cpu/cpufreq/policy*/cpuinfo_max_freq), allowed: $(read_all /sys/devices/system/cpu/cpufreq/policy*/scaling_max_freq)"
++  while sleep 2; do
++    pid=$(pidof DXEngine 2>/dev/null | awk '{print $1}')
++    [ -n "$pid" ] || continue
++    before=$(thread_times "$pid"); t0=$(cut -d' ' -f1 /proc/uptime)
++    sleep 8
++    after=$(thread_times "$pid"); t1=$(cut -d' ' -f1 /proc/uptime)
++    [ -n "$after" ] || continue
++    echo "-- up ${t1}s | cpu $(read_all /sys/devices/system/cpu/cpufreq/policy*/scaling_governor /sys/devices/system/cpu/cpufreq/policy*/scaling_cur_freq)| cores $(cat /sys/devices/system/cpu/online 2>/dev/null) | gpu/memory $(read_all /sys/class/devfreq/*/governor /sys/class/devfreq/*/cur_freq)| temperature $(read_all /sys/class/thermal/thermal_zone*/temp)"
++    # Percent of one core, the busiest threads
++    { echo "$before"; echo "=="; echo "$after"; } | awk -v t="$t0" -v u="$t1" '
++      $1 == "==" { second = 1; next }
++      !second { old[$1] = $2; next }
++      { d = ($2 - old[$1]) / (u - t); if (d >= 1) printf "%5.0f%%  %s (%s)\n", d, $3, $1 }' | sort -rn | head -n 6
++  done
++}
++
++trap restore_clocks EXIT
++[ "$DEUSEX_PERFORMANCE" = "1" ] && full_clocks
++perf_pid=""
++if [ "$DEUSEX_PERF_LOG" != "0" ]; then
++  export DXE_PERF_FILE="$GAMEDIR/perf.txt"
++  [ -s "$GAMEDIR/perf.txt" ] && mv -f "$GAMEDIR/perf.txt" "$GAMEDIR/perf-previous.txt"
++  : > "$GAMEDIR/perf.txt"
++  perf_log >> "$GAMEDIR/perf.txt" 2>&1 &
++  perf_pid=$!
++fi
++
+ $GPTOKEYB2 "DXEngine" &
+ pm_platform_helper "$GAMEDIR/deusex.aarch64" >/dev/null
+ 
+ ./deusex.aarch64 --game="$DATADIR"
+ 
++[ -n "$perf_pid" ] && kill "$perf_pid" 2>/dev/null
++if [ "$DEUSEX_PERF_LOG" != "0" ]; then
++  # The newest, where there are several profiles
++  newest=$(ls -t "$DXL_HOME"/state/dxlauncher/profiles/*/logs/last-run.log 2>/dev/null | head -n 1)
++  [ -n "$newest" ] && cp -f "$newest" "$GAMEDIR/last-run.log"
++  newest=$(ls -t "$DXL_HOME"/config/dxlauncher/profiles/*/engine/DXE-Log-LastRun.txt 2>/dev/null | head -n 1)
++  [ -n "$newest" ] && cp -f "$newest" "$GAMEDIR/engine-log.txt"
++fi
++restore_clocks
++
+ pm_finish
+diff --git a/ports/portmaster/package/README.md b/ports/portmaster/package/README.md
+index d2fe1cd..83fb380 100644
+--- a/ports/portmaster/package/README.md
++++ b/ports/portmaster/package/README.md
+@@ -84,6 +84,16 @@ Select+Start ends the game at once, as a crash would: DXLauncher's Recovery scre
+ and settings changed since the game started are not kept. To keep them, quit from the
+ game's menu.
+ 
++## FPS and speed
++
++At the top of `Deus Ex.sh`, below the paths:
++
++| Setting | Does |
++| :-- | :-- |
++| `DEUSEX_SHOW_FPS` | `1`: FPS and frame time on the screen; `2`: where the frame's time goes, too |
++| `DEUSEX_PERFORMANCE` | `1` (default): the clocks held at the firmware's highest while the game runs, put back after; `0`: the firmware's own way |
++| `DEUSEX_PERF_LOG` | `1`: clocks, temperature, busiest threads and frame times in `perf.txt` |
++
+ ## Compile
+ 
+ These files are built from DXLauncher's `portmaster` branch at `{{LAUNCHER}}`, DXEngine at
+diff --git a/ports/portmaster/package/stats/fps.txt b/ports/portmaster/package/stats/fps.txt
+new file mode 100644
+index 0000000..cd02295
+--- /dev/null
++++ b/ports/portmaster/package/stats/fps.txt
+@@ -0,0 +1 @@
++start 5 stat fps
+diff --git a/ports/portmaster/package/stats/full.txt b/ports/portmaster/package/stats/full.txt
+new file mode 100644
+index 0000000..d560456
+--- /dev/null
++++ b/ports/portmaster/package/stats/full.txt
+@@ -0,0 +1,3 @@
++start 5 stat fps
++start 5 stat global
++start 5 stat render
+diff --git a/ports/portmaster/port.sh b/ports/portmaster/port.sh
+index 6084e1c..c731828 100644
+--- a/ports/portmaster/port.sh
++++ b/ports/portmaster/port.sh
+@@ -51,6 +51,7 @@ pm_tree() {
+     for f in screenshot.jpg cover.jpg; do
+         [ ! -f "$pkg/$f" ] || cp "$pkg/$f" "$d/"
+     done
++    cp -a "$pkg/stats" "$d/" # the FPS display's timelines (Deus Ex.sh)
+     # The folder the player copies the game into, with a note of what goes in
+     # it, port.json's inst: PortMaster-New's repository, git's, keeps no empty
+     # folder, and PortMaster's checker names the note so (pmcheck,
+-- 
+2.34.1
+

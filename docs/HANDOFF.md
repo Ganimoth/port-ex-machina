@@ -1,33 +1,9 @@
 # Handoff
 
-Where the work stands for the next session: what is committed and waits to be pushed, what is
-in progress, and the Xbox 360 code review's open items. A plan: each item is deleted as it is
-done, and the file with the last ([docs](DEVELOPMENT.md#docs)). The rules it works under are
-[`../AGENTS.md`](../AGENTS.md)'s; the road ahead is [`ROADMAP.md`](ROADMAP.md).
-
-## Committed, not pushed
-
-The owner's go-ahead is due. With it: each branch below pushed, then the engine's pins and each
-launcher branch's, then the pins' commit here. [`RELEASE-NOTES.md`](../RELEASE-NOTES.md) is the
-next release's.
-
-| Repository | Branch | Head | What waits |
-|---|---|---|---|
-| DXEngine | `main` | `a7ded651` | a GPU device that does not start gives way to the next in its chain (`c88fef4a`); the chain's check (`db18f1d9`, `114be63b`); `tools/dxcap/vfb.sh` and the display's section (`90a3d28f`); the docs for their readers (`d6f67e01`); where a scripted run draws (`a7ded651`) |
-| DXEngine | `xbox360` | `2e29c667` | `main` merged in (`67e59034`), built warning-free; its README, the console's own |
-| DXEngine | `android` | `2b9f9527` | `main` merged in, built warning-free |
-| dx-reverse-info | `main` | `7c4a4af` | the docs for their readers; three facts corrected in `engine-dll.md` and `hx-dll.md` |
-| dxlauncher | `main` | `0ba3628` | an empty `INI=` or `USERINI=` is none (`1e4d078`); its README |
-| dxlauncher | `linux-x86_64` | `1e2d76f` | the README's line of a renderer that does not start (`27a272b`); the docs for their readers (`a569cef`); the comment of `data/renderers.ini` |
-| dxlauncher | `linux-aarch64` | `fc4e420` | the same three (`2237088`, `09fcf7f`, `fc4e420`) |
-| dxlauncher | `windows-x86_64` | `25fc563` | the same three (`1328960`, `fd58c8f`, `7da2952`); where its tests draw, with LPORT.44 (`25fc563`) |
-| dxlauncher | `portmaster` | `04cb808` | a new profile's right stick and `launcher.log`'s governors (`c9d47cb`); a test's comment (`41d7377`); the docs for their readers (`56d46c2`); the comment of `data/renderers.ini` |
-| dxlauncher | `xbox360` | `3aa0835` | the docs for their readers |
-| dxlauncher | `android` | `4b3e3a0` | the docs for their readers (`a283a94`); comments made true (`94ed4b6`); the comment of `data/renderers.ini` |
-
-This repository's own commits wait with them: the release's notes and bugs.md's LPORT.41 and
-LPORT.42, then the docs for their readers with CI's decimal-comma locale, where each test and
-run draws, and LPORT.44.
+Where the work stands for the next session: what is in progress, and the Xbox 360 code
+review's open items. A plan: each item is deleted as it is done, and the file with the last
+([docs](DEVELOPMENT.md#docs)). The rules it works under are [`../AGENTS.md`](../AGENTS.md)'s;
+the road ahead is [`ROADMAP.md`](ROADMAP.md).
 
 ## In progress
 
@@ -54,9 +30,10 @@ device stands is the devices' table in the branch's
   - **Asked of the tester**, through the owner: log.txt and the conf/state folder (in
     ports/deusex) after a game, which name the renderer that drew; the rate with muOS's
     governor for the port at performance; the stick's speed in the game's Settings, Controller.
-  - **Runs due**: the right stick and the governors' line on a handheld, by the launcher of the
-    next package; the engine's chain on Windows itself, on Android and on a firmware with no
-    Vulkan loader.
+  - **Runs due**: the right stick and the governors' line on a handheld, by the launcher of
+    the release's package; that package's programs on the R36H and the Brick, beside the ones
+    built here (their libraries, `DXEngine --version`, `dxl-cli --probe`); the engine's chain
+    on Windows itself, on Android and on a firmware with no Vulkan loader.
   - **The owner's to rule**: whether the port asks for the `performance` governors itself
     while the game plays; whether half the mod's speed is right for the stick, not yet judged
     by hand.

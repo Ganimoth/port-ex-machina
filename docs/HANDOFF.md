@@ -24,20 +24,37 @@ the road ahead is [`ROADMAP.md`](ROADMAP.md).
 - **The tester's report, 2026-12-26** (`portmaster`): the game at 8 to 15 frames a second by
   eye (LPORT.41) and the right stick too quick (LPORT.42), both in [bugs.md](bugs.md); the
   package's `data` taken for where the game goes, so it ships `gamedata` with a note now. The
-  R36H, the tester's GPU, measured for it (the port README's The R36H on OpenGL ES): 24.6
-  frames a second at Liberty Island's start, 17.6 with its governors on demand, 8.7 on the
-  software renderer, no setting reaching 30. Asked of the tester, through the owner: log.txt
+  R36H, the tester's GPU, measured for it (the port README's The R36H on OpenGL ES), the pad not
+  read: 19.6 frames a second at Liberty Island's start, 15.5 with its governors on demand, 8.1
+  on the software renderer, no setting reaching 30. A first table that day (24.6) was of the
+  view up at the sky: the handheld's sticks read pinned at a corner at rest, the owner's to look
+  at. Asked of the tester, through the owner: log.txt
   and the conf/state folder (in ports/deusex) after a game, which name the renderer that drew;
   the rate with muOS's governor for the port at performance; the stick's speed in the game's
-  Settings, Controller. The owner's rulings (2026-12-26), each to write on `portmaster`: a
-  profile whose probe gives no answer begins on OpenGL ES, where it keeps Vulkan now and so the
-  software renderer on a firmware with no Vulkan (read, not run); a PortMaster profile begins
-  with the right stick slower than the mod's default; `launcher.log` names the CPU's and the
-  GPU's governors at a game's start, for testers' reports. Still the owner's to rule: whether
-  the port asks for the `performance` governors itself while the game plays. The R36H runs'
-  scripts are in `build/portmaster/profile/r36h-20261226/`: the port's `tools/profile-map.sh`
-  under each set, EmulationStation stopped for it, which `tools/profile-maps.sh`, spruceOS's,
-  does not do.
+  Settings, Controller. The owner's rulings (2026-12-26) are written (committed, not pushed,
+  below): the engine tries its GL device where its Vulkan does not start, before the software
+  device (DXEngine `main`, every port with a GL), run on the R36H, where a profile on Vulkan
+  now draws by OpenGL ES at that profile's rate; a
+  new profile of the game begins with DXController's right stick at half the mod's default,
+  0.2, the half not yet judged by hand; `launcher.log` names the governors and clocks at a
+  game's start, for testers' reports. Run due: the stick and the governors' line on a handheld,
+  by the launcher of the next package; the engine's chain on Windows itself, on Android and on
+  a firmware with no Vulkan loader. Still the owner's to rule: whether the port asks for the
+  `performance` governors itself while the game plays. The R36H runs'
+  scripts are in `build/portmaster/profile/r36h-20261226-padoff/`: each set in a scratch copy
+  of the profile, the engine a hooks build beside it, EmulationStation stopped for it, which
+  `tools/profile-maps.sh`, spruceOS's, does not do.
+
+- **Committed, not pushed** (the owner's go-ahead due; then the engine's pins and each launcher
+  branch's): DXEngine `main` `7fb727e9` (a GPU device that does not start gives way to the next
+  in its chain) and `7d49c728` (the chain's check: a throw of the log's own at each of its
+  lines, a start's throw that is no `std::exception`), `main` merged into its `android`
+  (`75f40ece`) and its `xbox360` (`c7302832`, the README the console's own), both built
+  warning-free; dxlauncher `portmaster` `c9d47cb` (a new profile's right stick,
+  `launcher.log`'s governors, its docs with the chain and the R36H's table measured again),
+  and the README's line of a renderer that does not start on `linux-x86_64` `27a272b`,
+  `linux-aarch64` `2237088` and `windows-x86_64` `1328960`. `RELEASE-NOTES.md` is the next
+  release's.
 
 - **PortMaster's checker** (pmcheck) finds no error in the package. Its warning
   `legal.upstream`, raised by "decompiled" in this repository's README ("never copied as

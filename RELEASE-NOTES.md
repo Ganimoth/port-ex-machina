@@ -1,8 +1,15 @@
+## Every platform
+
+- **OpenGL where Vulkan does not start**: the game now tries OpenGL, OpenGL ES on an ARM
+  device, before it draws on the CPU. A GPU with no Vulkan driver, or none the game can use,
+  draws the game without a renderer being chosen: on an R36H handheld a profile on Vulkan now
+  plays at 20 frames a second, where the game drawn on the CPU measures 8. The Xbox 360 has
+  Vulkan alone.
+
 ## PortMaster's handhelds
 
-- **muOS, and the firmwares not tried before**: DXLauncher now takes its window and its
-  controller from the firmware's own SDL2, as the game does, so it opens wherever the game can
-  draw. On a muOS handheld, an RG40XX-H, it stopped at its start with "No available video
-  device"; a tester's plays the game now.
-- **OpenGL ES from the first start on a handheld with no Vulkan**, such as muOS's H700 ones.
-- **A `gamedata` folder in the package**, with a note in it of what to copy there.
+- **The right stick looks around half as fast in a new profile**, at half DXController's own
+  speed: a tester found the stick too quick to aim with. The game's Settings, Controller, Right
+  stick sensitivity changes it; a profile made before keeps its own.
+- **`launcher.log` names the CPU's and the GPU's governors and clocks at each game's start**,
+  for a report of a slow game.

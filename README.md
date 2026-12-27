@@ -86,11 +86,14 @@ and of the launcher in
 linux-x86_64 is **the development platform**, where the project is developed and tested. The
 ports are at feature parity for the most part: the same engine and DXLauncher on each, but for
 what a port's README says its platform leaves out or adds.
+
 [`NATIVES.md`](https://github.com/JuggyMcNutty/DXEngine/blob/main/docs/NATIVES.md) lists where
-the engine differs from the original, on every port. Each port is a branch of the launcher,
-its README saying what the port offers and how to install and build it; the Xbox 360's and
-Android's engines are branches of DXEngine's too, `xbox360` and `android`, each holding its
-platform's own code ([how ports work](docs/PORTING.md)).
+the engine differs from the original, on every port.
+
+Each port is a branch of the launcher, its README saying what the port offers and how to
+install and build it; the Xbox 360's and Android's engines are branches of DXEngine's too,
+`xbox360` and `android`, each holding its platform's own code
+([how ports work](docs/PORTING.md)).
 
 ## Download
 
@@ -144,12 +147,12 @@ A report says:
 2. **The GPU and the renderer.**
 3. **What you did and what happened.**
 4. **The last run's log**, `last-run.log`, attached: the launcher's log page opens it. Where it
-   lives on
-   [Linux](https://github.com/JuggyMcNutty/dxlauncher/blob/linux-x86_64/docs/LAUNCHER.md#where-everything-lives),
-   [Windows](https://github.com/JuggyMcNutty/dxlauncher/blob/windows-x86_64/docs/LAUNCHER.md#where-everything-lives),
-   [PortMaster's handhelds](https://github.com/JuggyMcNutty/dxlauncher/blob/portmaster/docs/LAUNCHER.md#where-everything-lives),
-   [the Xbox 360](https://github.com/JuggyMcNutty/dxlauncher/blob/xbox360/docs/LAUNCHER.md#where-everything-lives) and
-   [Android](https://github.com/JuggyMcNutty/dxlauncher/blob/android/docs/LAUNCHER.md#where-everything-lives).
+   lives:
+   - on [Linux](https://github.com/JuggyMcNutty/dxlauncher/blob/linux-x86_64/docs/LAUNCHER.md#where-everything-lives);
+   - on [Windows](https://github.com/JuggyMcNutty/dxlauncher/blob/windows-x86_64/docs/LAUNCHER.md#where-everything-lives);
+   - on [PortMaster's handhelds](https://github.com/JuggyMcNutty/dxlauncher/blob/portmaster/docs/LAUNCHER.md#where-everything-lives);
+   - on [the Xbox 360](https://github.com/JuggyMcNutty/dxlauncher/blob/xbox360/docs/LAUNCHER.md#where-everything-lives);
+   - on [Android](https://github.com/JuggyMcNutty/dxlauncher/blob/android/docs/LAUNCHER.md#where-everything-lives).
 
 ## The repositories
 
@@ -202,16 +205,15 @@ scripts/dx.sh check           # drift guards: every repository's docs, the pins,
                               # game builds
 ```
 
-The launcher finds the game, or is shown it on its first run. `run` names it the `gamefiles/`
-beside the repositories, copying nothing in (`--fresh`: a scratch home for the launcher's
-files): on linux-x86_64, on linux-aarch64 built natively, and on windows-x86_64 under Wine, by
-Wine's name for them (`Z:\...`). In PortMaster's package the game is in the port's `gamedata`
-folder, `ports/deusex/gamedata`, which `Deus Ex.sh` hands the launcher;
-`deploy portmaster --game` sends it there once. On the Xbox 360 the game is in the app's
-`Game` folder on the console, where `deploy xbox360 --game` sends it once; `run xbox360` starts
-the engine's title there and prints its log here. On Android the finder looks first in the
-device's storage's Games/DeusEx, where `deploy android --game` sends it once over adb;
-`run android --launcher` starts the app and prints its log here.
+The launcher finds the game, or is shown it on its first run. Where the game is for a port
+built here:
+
+| Port | Where the game is | How it gets there |
+|---|---|---|
+| linux-x86_64, linux-aarch64 built natively, windows-x86_64 under Wine | the `gamefiles/` beside the repositories, by Wine's name for it under Wine (`Z:\...`) | `run` names it to the launcher, copying nothing in (`--fresh`: a scratch home for the launcher's files) |
+| portmaster | the port's `gamedata` folder, `ports/deusex/gamedata`, which `Deus Ex.sh` hands the launcher | `deploy portmaster --game` sends it there once |
+| xbox360 | the app's `Game` folder on the console | `deploy xbox360 --game` sends it once; `run xbox360` starts the engine's title there and prints its log here |
+| android | the device's storage's Games/DeusEx, where the finder looks first | `deploy android --game` sends it once over adb; `run android --launcher` starts the app and prints its log here |
 
 The original launcher recreated, the launcher's `main`:
 

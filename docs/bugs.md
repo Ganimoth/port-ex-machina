@@ -1,28 +1,40 @@
 # bugs.md
 
-The bugs found and not yet fixed, each with its proof: the third sweep's (every doc of the four
-repositories read for what is open, each place DXEngine or the launchers are not the original
-that the owner has not chosen, and each check no run has made), the fourth's (what the third
-left unread and the first sweep's numbers no commit cites, read area by area against the
-binaries), the fifth's (what the fourth left unread, read area by area against the binaries and
-our code, each finding a run could reach run in both engines), the sixth's (DXEngine's and the
-launchers' code and the docs a player reads, read area by area for what a player meets on a
-machine, an install or a network not ours -- a damaged file, a failure half-way, a device that
-changes, a hostile peer -- and for the code's own sense, each finding a run could reach run),
-and those found since. A proof is a run -- of both engines, or of the one program or test the
-item is about -- ("Run:"), or a reading -- of the original's binary or of our code -- with the
-run that will prove the fix where one is due ("Read:", "Run due:"). A crafted copy of a game
-file and a small program a proof calls the sweep's are in no repository. The refuted are listed
-at the end so they are not reported again.
+The bugs found and not yet fixed, in the engine, the launchers and the workspace, each with its
+proof. [Refuted](#refuted) lists the findings proven wrong, so they are not reported again;
+[Not yet read](#not-yet-read) names what no sweep has read.
 
-IDs are this list's own, `<section>.<n>`, an item's kept when those before it are fixed, each
-section's numbers going on from the second sweep's, so no ID names two items; the first sweep's
-(`E1.1`, `E10b.15`, `X2.L9`) are its own list's, which no doc keeps: an item here naming one
-points at the commits that cite it (`git log --grep`). A commit that fixes an item cites it,
-`(bugs.md VM.5)`, and takes it off this list. DXEngine's
-[`NATIVES.md`](https://github.com/JuggyMcNutty/DXEngine/blob/main/docs/NATIVES.md) cites each
-open difference by its ID, and says "by choice" of each the owner has agreed to; each launcher
-branch's LAUNCHER.md (main's README) lists its open defects by their IDs under Known defects.
+**Where they come from**: the sweeps of the four repositories, and what is found between them.
+
+| Sweep | What it read |
+|---|---|
+| the third | every doc of the four repositories for what is open, each place DXEngine or the launchers are not the original that the owner has not chosen, and each check no run has made |
+| the fourth | what the third left unread and the first sweep's numbers no commit cites, area by area against the binaries |
+| the fifth | what the fourth left unread, area by area against the binaries and our code, each finding a run could reach run in both engines |
+| the sixth | DXEngine's and the launchers' code and the docs a player reads, area by area, for what a player meets on a machine, an install or a network not ours -- a damaged file, a failure half-way, a device that changes, a hostile peer -- and for the code's own sense, each finding a run could reach run |
+
+**A proof** is one of two:
+
+- a run -- of both engines, or of the one program or test the item is about ("Run:");
+- a reading -- of the original's binary or of our code -- with the run that will prove the fix
+  where one is due ("Read:", "Run due:").
+
+A crafted copy of a game file and a small program a proof calls the sweep's are in no
+repository.
+
+**An ID** is this list's own, `<section>.<n>`. An item keeps its ID when those before it are
+fixed, each section's numbers going on from the second sweep's, so no ID names two items. The
+first sweep's (`E1.1`, `E10b.15`, `X2.L9`) are its own list's, which no doc keeps: an item here
+naming one points at the commits that cite it (`git log --grep`).
+
+**A fix** cites its item in its commit, `(bugs.md VM.5)`, and takes it off this list. Where an
+open item is said:
+
+- DXEngine's
+  [`NATIVES.md`](https://github.com/JuggyMcNutty/DXEngine/blob/main/docs/NATIVES.md) cites
+  each open difference by its ID, and says "by choice" of each the owner has agreed to;
+- each launcher branch's LAUNCHER.md (main's README) lists its open defects by their IDs under
+  Known defects.
 
 | Section | Area | Open |
 |---|---|---|
@@ -40,9 +52,9 @@ branch's LAUNCHER.md (main's README) lists its open defects by their IDs under K
 | [WIN](#win-the-game-window) | the game window | 1 |
 | [MAIN](#main-the-recreation-dxlaunchers-main) | the recreation: dxlauncher's main | 0 |
 | [LAPP](#lapp-the-desktop-launchers-app-processes-and-posix-platform) | the desktop launcher's app, processes and POSIX platform | 0 |
-| [LCORE](#lcore-the-launchers-core-ini-config-keys-profiles) | the launchers' core (ini, config, keys, profiles) | 0 |
+| [LCORE](#lcore-the-launchers-core-ini-config-keys-profiles) | the launchers' core (ini, config, keys, profiles) | 1 |
 | [LUI](#lui-the-launchers-screens-and-ui-kit) | the launchers' screens and UI kit | 4 |
-| [LPORT](#lport-the-launchers-ports-win32-portmasters-package-android-the-xbox-360-the-sysroots) | the launchers' ports (Win32, PortMaster's package, Android, the Xbox 360, the sysroots) | 9 |
+| [LPORT](#lport-the-launchers-ports-win32-portmasters-package-android-the-xbox-360-the-sysroots) | the launchers' ports (Win32, PortMaster's package, Android, the Xbox 360, the sysroots) | 11 |
 | [X](#x-the-harness-the-scripts-and-ci) | the harness, the scripts and CI | 4 |
 | [HX](#hx-hxs-game-on-dxengine) | HX's game on DXEngine: what `HX.dll` does that DXEngine does not yet | 0 |
 
@@ -139,6 +151,7 @@ owner rules.
 
 | ID | What | Said in NATIVES.md | Proof |
 |---|---|---|---|
+| LCORE.46 | Under a locale whose decimal point is not `.`, the launchers' reader of a number in the C locale's spelling takes the first 127 bytes of a value alone (`src/core/common.c`, `dxl_strtod_c`, a buffer of 128): 126 blanks before `.5` read as no number, and 123 zeros before `1e999` as 1e99, where the C locale's `strtod`, and so the engine, reads 0.5 and no finite number. Every float a launcher reads from an ini goes through it, on each port branch (the recreation has none). No ini of the game's or of a player's holds a number that long, so no player meets it. The fix: the blanks before the number passed over before the copy, and the copy sized by the text. | -- | Run, 2026-12-27: the function built from `portmaster`'s tree beside a small program, under `C` and under `de_DE.utf8`: a value of 127 bytes read as the C locale's `strtod` reads it under both, the two values of 128 bytes above read so under `C` alone. |
 
 ## LUI: the launchers' screens and UI kit
 
@@ -162,6 +175,8 @@ owner rules.
 | LPORT.40 | The game's picture tears badly on the Brick (the owner's look, 2026-12-20). The package's engine defaults hold VSync off (`data/engine-settings.json.default`), as below the panel's 60 Hz vsync would hold the game to 30 or 20 (the port's README, Engine settings); with it off the Vulkan device presents at once where the driver offers that (DXEngine `DXGPU/src/vulkanswapchain.cpp`, `CreateSwapchain`: immediate, else mailbox), which tears, and with it on it presents FIFO, asking for two images (`RenderDevice/Vulkan/CommandBufferManager.cpp`, `UseVSync ? 2 : 3`), the hold the default avoids. A player may turn Display's Vertical sync on: no tearing, at the hold. Later work (the owner's, 2026-12-20): the present modes the Brick's driver offers, which the engine logs not, then a picture with neither tearing nor the hold, mailbox where it is offered or FIFO with three images. The PortMaster package (`portmaster`); the Smart Pro, with the same GPU and defaults, not yet looked at |  | Seen by the owner on the Brick, 2026-12-20, through the sweep of every map, its runs at `UseVSync:false` (each log's `settings:` line, `build/portmaster/profile/maps-20261220-1204/logs`), the engine on Vulkan (`[vulkan] GPU taken, PowerVR Rogue GE8300`). The same sweep never passes 60.2 frames a second (32 of the 88 maps there with the profile, 41 with Performance), the engine setting no limit in single player (`Engine::GetMaxTickRate`, 0 with no net or demo driver) and the time going to the present (on `Entry` a frame of 16.6 ms is some 14 of the render's, nearly all of it outside its GPU wait, 0.1, and acquire, 0.0: the device's unlock, where it submits and presents, some 12): the presents keep to the panel's 60 Hz and still tear, so the driver's flip may be the cause whatever the present mode, as on the Smart Pro, whose EGL swaps flip fb0 16.6 ms apart at either interval and whose `FBIO_WAITFORVSYNC` returns at once (the port's README, The Smart Pro, as measured). Read, not run: the present mode chosen |
 | LPORT.41 | On an Anbernic RG40XX-H under muOS 2601.1 (Allwinner H700, Mali-G31, 640x480) the game runs at 8 to 15 frames a second by a tester's eye, "choppy" (PortMaster's Discord, 2026-12-26; the package of dxlauncher `2309396` and DXEngine `b0943054`). Which renderer drew there, and at what clocks, is not known. The R36H, the same GPU with a slower CPU, bounds it (the port's README, The R36H on OpenGL ES): Liberty Island's start on OpenGL ES at 640x480 runs at 19.6 frames a second with the CPU's, the GPU's and the memory's governors at `performance`, as dArkOS starts a port, at 15.5 with them on demand, the GPU's clock and the memory's held low, and at 8.1 and 7.0 on the software device; no graphics setting brings it to 30, the engine's thread the limit (47.8 ms a frame at a render scale of 0.5). So the tester's rate is OpenGL ES's at clocks the firmware holds low, or the software device's. To the software device a profile there came three ways with the tester's package: the firmware has no Vulkan loader (the port's README, muOS on an H700), so a new profile begins on OpenGL ES where the launcher's probe finds it (`src/core/renderers.c`, `dxl_renderer_for_display`), and on Software where the probe finds no GPU driver (`src/screens/firstrun.c`, `begin_on_software`); one whose probe crashes or runs out of time (`src/platform/posix/gpu_probe.c`, `probed` left 0) keeps the packaged default, Vulkan; and that engine's software device drew in the place of a Vulkan device that did not start. The engine now tries its OpenGL ES device there first, and the software device only where that does not start either (DXEngine `RenderDeviceChain.h`; ENGINE.md, Which device draws), which closes the last two: a profile on Vulkan there, whatever left it so, is drawn by OpenGL ES; Home's last-run line and `launcher.log` say after the game when the software device drew. Of muOS's clocks, read, not run: it gives a game the governor chosen for it in its Options, and holds the GPU at its top clock and the memory's governor at `performance` only where that governor is `performance` (its governor.sh, at its head; 2601.1 not read for it); Cuphead's port in PortMaster-New raises the CPU for its setup because muOS runs ports under a power-saving governor (its setup's cpu.txt). The player's way round, not run on muOS: the firmware's governor for the port at performance; and OpenGL ES chosen on DXLauncher's Graphics page, should it name another renderer. By the owner's rulings (2026-12-26) the engine tries its GL device where its Vulkan does not start, before the software device, in the place of a launcher's rule for a probe with no answer, ruled first and dropped for it; and `launcher.log` names the cores and the CPU's, the GPU's and the memory's governors and clocks at a game's start (`governors:`), for a tester's report. Open, the owner's to rule: whether the port asks for the `performance` governors itself while the game plays, and the engine's frame on these handhelds. The PortMaster package (`portmaster`) |  | The tester's words, 2026-12-26. Run, the R36H, 2026-12-26: the hooks' logs, the clocks sampled each second, a shot of each run and the scripts in `build/portmaster/profile/r36h-20261226-padoff/`, the pad not read; a first table that day (the folder of that date beside it: 24.6, 17.6, 8.7) was measured with the pad read and the handheld's sticks pinned at a corner, the view up at the sky, and is withdrawn (its ten logs draw 2 to 5 BSP nodes and no actor a frame, the ten that stand 52 to 129 nodes and 3 to 7 actors); EmulationStation's command for a port (`sudo perfmax performance`) read from its process as it started Deus Ex from its list. Run, the R36H, 2026-12-26: a profile on Vulkan, by the package's engine on the software device (`... the software device draws in its place`), by the engine with the chain on OpenGL ES (`The GL ES device draws in the Vulkan device's place`, `GLDrv: Mali-G31`), its frame 0.4 % from an OpenGL ES profile's and its rate that profile's, 19.6, where the software device measures 8.1 as a profile of its own (the package's engine on the profile on Vulkan was run without the hooks, its rate not measured); the chain's cases on the PC (DXEngine's `tools/dxcap/devicechain.sh`). Run, 2026-12-26: the launcher's tests, the governors' line from stand-ins of sysfs (`test_governors`, `test_governors_logged`); that line's function on the R36H's own sysfs, `cores 0-3; cpu0 performance 816 MHz, 408-816 of 1296; ff400000.gpu performance 520 MHz, 200-520 of 520; dmc performance 666 MHz, 194-666 of 666`, each value its file's. Read, not run: the ways to the software device on muOS, and the engine's chain on a firmware with no Vulkan loader; muOS's governor (MustardOS's internal and frontend repositories at their heads). Run due: the tester's log.txt and conf/state folder (in ports/deusex) after a game, which name the probe's answer and the device that drew, and the rate with muOS's governor for the port at performance |
 | LPORT.42 | On that RG40XX-H the right stick turns the view too fast for the tester ("a bit too touchy", "very hard to be precise"), and "no setting of mouse sensitivity made any real difference" (PortMaster's Discord, 2026-12-26). With DXController on, as a new profile begins where the game's `DeusEx.u` is the stock one, the stick's look is the mod's: `JoyU` and `JoyV` are bound to the look with no `Speed` (`src/core/dxcontroller.c`), the game's Mouse Sensitivity scales the mouse alone, and how fast the stick turns is the mod's right-stick sensitivity, in the game's Settings, Controller (`[DXController.ControllerSettings]` `StickScaleRight`, 0.1 to 1, the mod's default 0.4, on its Sigmoid curve: DXEngine's ENGINE.md, The pad's DXController mode). The package's README says where it is set. Whether the mod was on in the tester's run is not known (`launcher.log` says when it cannot be). By the owner's ruling (2026-12-26) a new PortMaster profile of the game begins with the right stick slower than the mod's default, a handheld's sticks being short: at half of it, `StickScaleRight=0.200000` written into its `DeusEx.ini` as it is made, by the first run's pages or with no window, where the game's ini names no number for it that the engine reads (`src/core/dxcontroller.c`, `dxl_dxc_begin_stick`); the half is not yet judged by hand, and a profile made before keeps the mod's. Open: how much of it is LPORT.41's frame rate, the turn being as fast a second at any (the engine scales an axis by the tick's time), so that a frame at 10 a second turns the view three times as far as one at 30. The player's way round: the game's Settings, Controller. The PortMaster package (`portmaster`) |  | The tester's words, 2026-12-26. Read, not run: the bindings and the settings, as above; DXEngine `GamepadInput.cpp`, `padAxisScale`, the tick's time, held to 0.2 s, times 120. Run, 2026-12-26, DXEngine's `PadModeConsole` on a display of its own (Xvfb, Vulkan on Mesa's CPU driver, 60 frames a second): the right stick held at its end for 3 s turns the view 1,081,166 units at the mod's 0.4, 540,572 with `StickScaleRight=0.200000` in the run's ini, and 540,654 with DXController's packages and root window loaded besides, the key as it was in the ini after each (`build/dxcap/runs/dxe-PadModeConsole-20261226-180656`, `-180756` and `-180850`); the launcher's tests find the key in a new profile's `DeusEx.ini` (`test_first_run`; one made with no window, `test_cli`'s `test_import_begins`) and a player's own kept (`test_dxcontroller`). Run due: the stick at its new speed judged at 30 frames a second or more, on the Smart Pro or on the tester's handheld once LPORT.41 is through |
+| LPORT.43 | Android's launcher asks its engine for SDL2's window, which the app's engine is not built with: `engine_env` in the branch's `src/app/run.c` gives it `DXE_DISPLAY_BACKEND=SDL2`, linux-aarch64's word, where the app's engine is built with SDL3 alone (`ENABLE_SDL2 OFF` in `ports/android/engine.cmake`). The engine finds no SDL2 window in its build, notes it (`Window: no SDL2 window (DXE_DISPLAY_BACKEND): none in this build`) and takes the next its build has, SDL3's, so the game plays as it would with the right word. The fix: `SDL3` there, as linux-x86_64's, windows-x86_64's and xbox360's `run.c` have it. | -- | Read, not run: the android branch's `src/app/run.c` (`engine_env`) and `ports/android/engine.cmake`, and the engine's `DXWidgets/src/window/window.cpp` (the backend the variable names tried first, then the build's own order) |
+| LPORT.44 | Windows' tests under Wine are given the desktop's display on the development machine, and one shows a window there, against the owner's ruling that the tests open none (2026-12-12). `scripts/dx.sh test windows-x86_64` runs the cross-built tests through the branch's `port_test` (`ports/windows-x86_64/port.sh`) on the display the shell has, where CI's job gives Wine an Xvfb (`ports.yml`'s Wine step). `test_trash_win32` makes the owner of the Recycle Bin's question a window of its own, top-level and shown as the launcher's is, which Wine maps for under a second: a small empty window on the desktop at each run. No other test under Wine shows one, and no player's install is touched. Until it is fixed, the tests run with `DISPLAY` naming an Xvfb and `DX_TEST_SKIPS=test_gpu_probe`, the host's GPU probe skipping where Mesa's CPU driver is all a display has. The fix: `port_test` starts an Xvfb of its own for the tests under Wine. | -- | Run 2026-12-27: the suite on an Xvfb of its own, that display's visible windows sampled ten times a second (`build/scratch-keep/lport44/probe.sh`, its `windows.log`): one window besides the root, 111 by 30 at 4,30, for less than half a second while the tests under Wine ran, 79 of the host's and 69 under Wine passing. Read: `tests/test_trash_win32.c`, the tests' one `ShowWindow` |
 
 ## X: the harness, the scripts and CI
 
@@ -174,7 +189,9 @@ owner rules.
 
 ## HX: HX's game on DXEngine
 
-What HX's `HX.dll` does that DXEngine does not yet, for the player's own HX ([HX in NATIVES.md](https://github.com/JuggyMcNutty/DXEngine/blob/main/docs/NATIVES.md#mods); [hx-dll.md](https://github.com/JuggyMcNutty/dx-reverse-info/blob/main/hx-dll.md)).
+What HX's `HX.dll` does that DXEngine does not yet, for the player's own HX
+([HX in NATIVES.md](https://github.com/JuggyMcNutty/DXEngine/blob/main/docs/NATIVES.md#mods);
+[hx-dll.md](https://github.com/JuggyMcNutty/dx-reverse-info/blob/main/hx-dll.md)).
 
 | ID | What | Said in NATIVES.md | Proof |
 |---|---|---|---|

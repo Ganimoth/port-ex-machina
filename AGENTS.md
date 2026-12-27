@@ -67,42 +67,47 @@ git is the record. Every session loads it, so keep it small.
 
 ## Status
 
-Each port's: [the ports](README.md#engine-ports); linux-x86_64 is the main platform developed
-for. The game is played through end to end by hand on DXEngine, one playthrough, on
-linux-x86_64 (the owner's, 2026-12-17). The Xbox 360's engine plays on the console, Liberty
-Island drawn by the Vulkan device at some 26 frames a second, saves crossing to and from the
-PC, a new game from the menu within its memory by scripted runs, DXController's among them
-(ENG.62, the owner's game due), and runs as a dedicated server; DXLauncher's title plays it
-there, handing the game to the engine's title and taking it back, its pages the console's: the
-handhelds' tailoring, the settings cut, the game in `game:/Game` with no first run's pages, the
-mods dropped in `game:/Mods` and switched on there, DXController always on, a public server
-joined from the game's own menu without it (ENG.74, ENG.75). DXCapture's scripted runs on the
-console (the port's `tools/consolecap.sh`), its sound among them, show it as the desktop but for
-what the port's README's Verified names. The launcher's
-branch `xbox360` holds the port (`ports/xbox360`), the engine's its code (`DXEngine-xbox360/`).
-Android plays as one app (the launcher's and the engine's branches `android`): on a Mangmi Air X
-with its pad and a Pixel 6 Pro by touch, DXLauncher its first activity, the engine in a second
-process of the app, DXController always on, an on-screen pad where no pad is attached, Liberty
-Island on Vulkan at some 40 frames a second on the handheld; its CI builds the APK, signs it
-with the owner's release key and checks it ([CI](docs/DEVELOPMENT.md#ci)). PortMaster's
-handhelds play one package, `DX-portmaster.zip` (the launcher's branch `portmaster`, built to
-PortMaster-New's rules): on the TrimUI Smart Pro under spruceOS and the R36H under dArkOS4Clone,
-and on the TrimUI Brick, which has no sticks, by the mod's layout reshaped for a d-pad; a
-tester's RG40XX-H under muOS plays it at 8 to 15 frames a second by the tester's eye (LPORT.41).
-On every port, a player with no PC gives DXLauncher GOG's offline installer of the game, and its first
-run unpacks the game from it
-([GOG's installer](https://github.com/JuggyMcNutty/dxlauncher/blob/linux-x86_64/docs/LAUNCHER.md#the-first-run)).
-The road to 1.0 is
+Each port's: [the ports](README.md#engine-ports). The road to 1.0 is
 [`docs/ROADMAP.md`](docs/ROADMAP.md), the 1.0 release deferred by the owner; what is in
 progress, [`docs/HANDOFF.md`](docs/HANDOFF.md).
-The engine, [DXEngine](https://github.com/JuggyMcNutty/DXEngine) on branch `main`,
-pinned by `ENGINE-PIN.txt`, plays the game as the original does but for what
-[`NATIVES.md`](https://github.com/JuggyMcNutty/DXEngine/blob/main/docs/NATIVES.md)
-lists. The launcher's `main` is the original `DeusEx.exe` recreated almost 1:1, and done: the
-reference the port branches start from, changed only for a defect found (a missing feature is
-one); `scripts/recreation.sh` builds, installs, checks and runs it. The RE,
-[dx-reverse-info](https://github.com/JuggyMcNutty/dx-reverse-info), documents every binary read
-([the binaries](https://github.com/JuggyMcNutty/dx-reverse-info/blob/main/README.md#the-binaries)).
+
+- **The game** is played through end to end by hand on DXEngine, one playthrough, on
+  linux-x86_64 (the owner's, 2026-12-17), the main platform developed for.
+- **The engine**, [DXEngine](https://github.com/JuggyMcNutty/DXEngine) on branch `main`,
+  pinned by `ENGINE-PIN.txt`, plays the game as the original does but for what
+  [`NATIVES.md`](https://github.com/JuggyMcNutty/DXEngine/blob/main/docs/NATIVES.md) lists.
+- **The launcher's `main`** is the original `DeusEx.exe` recreated almost 1:1, and done: the
+  reference the port branches start from, changed only for a defect found (a missing feature
+  is one); `scripts/recreation.sh` builds, installs, checks and runs it.
+- **The RE**, [dx-reverse-info](https://github.com/JuggyMcNutty/dx-reverse-info), documents
+  every binary read
+  ([the binaries](https://github.com/JuggyMcNutty/dx-reverse-info/blob/main/README.md#the-binaries)).
+- **GOG's installer**: on every port, a player with no PC gives DXLauncher GOG's offline
+  installer of the game, and its first run unpacks the game from it
+  ([GOG's installer](https://github.com/JuggyMcNutty/dxlauncher/blob/linux-x86_64/docs/LAUNCHER.md#the-first-run)).
+- **The Xbox 360** (the launcher's branch `xbox360` holds the port, `ports/xbox360`; the
+  engine's its code, `DXEngine-xbox360/`):
+  - The engine plays on the console: Liberty Island drawn by the Vulkan device at some 26
+    frames a second, saves crossing to and from the PC, a new game from the menu within its
+    memory by scripted runs, DXController's among them (ENG.62, the owner's game due). It runs
+    as a dedicated server too.
+  - DXLauncher's title plays it there, handing the game to the engine's title and taking it
+    back. Its pages are the console's: the handhelds' tailoring, the settings cut, the game in
+    `game:/Game` with no first run's pages, the mods dropped in `game:/Mods` and switched on
+    there, DXController always on, a public server joined from the game's own menu without it.
+  - DXCapture's scripted runs on the console (the port's `tools/consolecap.sh`), its sound
+    among them, show it as the desktop but for what the port's README's Verified names.
+- **Android** plays as one app (the launcher's and the engine's branches `android`), on a
+  Mangmi Air X with its pad and a Pixel 6 Pro by touch: DXLauncher its first activity, the
+  engine in a second process of the app, DXController always on, an on-screen pad where no pad
+  is attached, Liberty Island on Vulkan at some 40 frames a second on the handheld. Its CI
+  builds the APK, signs it with the owner's release key and checks it
+  ([CI](docs/DEVELOPMENT.md#ci)).
+- **PortMaster's handhelds** play one package, `DX-portmaster.zip` (the launcher's branch
+  `portmaster`, built to PortMaster-New's rules): on the TrimUI Smart Pro under spruceOS and
+  the R36H under dArkOS4Clone. On the TrimUI Brick, which has no sticks, it starts and draws,
+  the mod's layout reshaped for a d-pad. A tester's RG40XX-H under muOS plays it at 8 to 15
+  frames a second by the tester's eye (LPORT.41).
 
 ## Decided
 
@@ -141,8 +146,13 @@ one); `scripts/recreation.sh` builds, installs, checks and runs it. The RE,
   [the mode](https://github.com/JuggyMcNutty/DXEngine/blob/main/docs/ENGINE.md#the-pads-dxcontroller-mode)).
 - **The tests run headless** (the owner's, 2026-12-12): the launchers' UI scripts on SDL's
   offscreen window, here and on CI's runners alike, a stand-in install where there is no game.
-  The engines' scripted runs, which compare the original's pictures with DXEngine's, keep the
-  desktop's display, one display for both
+  Where each kind of test and run draws:
+  [the development platform](docs/DEVELOPMENT.md#the-development-platform-linux-x86_64).
+- **The engines' scripted runs open no window on the desktop** (the owner's, 2026-12-27). The
+  runs that compare the original's pictures with DXEngine's draw on an Xvfb of their own, one
+  display for both, Mesa's CPU drivers drawing for both (DXEngine's `tools/dxcap/vfb.sh`). A
+  run on the desktop's display, for the GPU's own picture and frame rate or a Wayland backend,
+  is the owner's to allow
   ([the display](https://github.com/JuggyMcNutty/DXEngine/blob/main/docs/DEVELOPMENT.md#the-display)).
 - **Every Linux build at glibc 2.28**: RHEL 8's, the oldest of the actively maintained mainline
   distributions (to 2029), so that every one runs it, linux-x86_64's too, not the build
@@ -160,8 +170,8 @@ one); `scripts/recreation.sh` builds, installs, checks and runs it. The RE,
   [xsdk](https://github.com/xenosworks/xsdk)'s toolchain (nxdk is the original Xbox's), its SDL3
   (SDL-xenon) and its Vulkan (vulkan4xenon), each pinned by commit; the engine a title of its
   own first, DXLauncher's title after; the console reached over xbdm; the launcher's branch begun
-  from linux-x86_64, the console tailoring cherry-picked from the Smart Pro's branch (since folded
-  into `portmaster`), and its settings cut to what the console can use: none it cannot take or
+  from linux-x86_64, the console tailoring cherry-picked from the Smart Pro's branch (folded into
+  `portmaster`), and its settings cut to what the console can use: none it cannot take or
   that would hurt it there.
 - **PortMaster's handhelds by one package** (the owner's, 2026-12-20): `portmaster`, built to
   PortMaster-New's rules, the engine on each firmware's own SDL2, GL and OpenAL and the launcher's
@@ -204,55 +214,24 @@ here and bugs.md's open ones in order: [`docs/ROADMAP.md`](docs/ROADMAP.md).
   side by side with the original (DXEngine's `tools/dxcap/mods.sh`); next, each played a
   mission's length against the original. HX's co-op plays through DXLauncher, the original's
   `HX.exe` joining DXEngine's host too.
-- **The Xbox 360 port**: a new game from DXLauncher's menu played on the console, the runs that
-  reproduced its end at Liberty Island's start now within the title's memory (bugs.md ENG.62);
-  the game played on the console at the owner's target of 720p at 30 frames a second
-  (2026-11-24; 60 beyond the Xenon with the original's results, an island frame some 78 ms of
-  work on all its threads; native 1080p wanting a display mode xsdk has not), 25.8 at 720p now
-  (37.1 ms by 300-frame means; Hong Kong's market 30.2, 33.1 ms; Area 51's bunker 38.1,
-  past the target), the GPU's frame 12.3 ms there, the engine's thread the limit (the port's
-  README, Performance): the owner's choices (2026-11-23), each giving the same picture: the
-  meshes' vertices and lights worked out on worker threads (done,
-  DXEngine `4228f390`); the render device on a thread of its own, its calls recorded on the
-  engine's thread (done, DXEngine-xbox360 `e23695c2`, and the sound's threads moved off the
-  engine's hardware thread, `0f543ec4`); then exact increments, each 1-3 ms (done: the level's
-  actors' passes for its lights, ambient sounds and brushes on the workers, a wet texture's step,
-  the workers off the engine's core, `0ab985e4`; the light maps' casts by tables and in runs,
-  their builds few and costly, DXEngine `f5a6ff38`, DXEngine-xbox360 `08ad5a59`; the visibility
-  walk's geometry worked out on the workers ahead of the walk, its decisions the engine thread's
-  in the original's order, DXEngine `bd1f73fe`, `29ee7509`, `b8691c95`; the tick's scripts
-  profiled, some 6 ms on the island spread over some 50 functions, none alone over a fifth);
-  then, the owner's choice (2026-11-25), more exact increments first, each 0.5-2 ms (done: the
-  sky's spans appended where they go, its frame's grid from bits, its walk ahead, DXEngine
-  `50a10a7a`, `6b39f9ca`; the light maps' lookups, 1.67 ms where 2.05, and the proxies' set-up,
-  1.50 where 1.73, DXEngine `50de2372`, `cfaeeed8`; the HUD's 1.6 ms its scripts', none of the
-  engine's own; the script interpreter's cost spread thin on the console, a virtual call's kept
-  lookup measured no faster there); the owner's ruling (2026-11-28): next, the exact work the
-  engine's thread still does moved to the other hardware threads, and other exact gains, then
-  a Quality/Performance preset of the console's own in DXLauncher, its settings measured
-  there (done: a mesh's faces on the workers, DXEngine `0b9aee7b`; tried and not kept, the
-  meshes' lights and the light maps' builds on the workers, and the preset, no setting moving
-  the island's frame past a run's noise, the engine's thread the limit, the port's README);
-  next, exact gains within the visibility walk and the tick (tried and not kept: the opaque
-  surfaces' textures taken once for a run of one material, the same picture, Liberty Island 39.4
-  ms where 39.2, four runs each way), the engine thread's 9.9 and 9.5 ms
-  of the island's 37: the walk's shares by temporary hooks (which stretch it to 13 ms) its
-  surfaces' grid tests and fills 4.6, the nodes' boxes 2.4, the planes' sides 1.9, the actors
-  filed in its nodes 2.0, of which `VisibleActor::PassedOver`'s checks 0.76 for 1,030 actors a
-  frame, 102 of them reaching their box's test -- a check kept a frame for each actor first, as
-  the occlusion proxies' candidates keep it; not the drawing overlapped with the next tick,
-  shelved (the owner's, 2026-11-28): its
-  prototype on `experimental-performance` (DXEngine-xbox360 `678270d4`, `09100e77`,
-  `--env=DXE_OVERLAP=1`, Liberty Island 31.9-32.7 ms where 38.3) races the tick, which a net
-  game's replication makes a crash, takes the frame's `LastRenderTime` a tick late into the AI
-  and the server's relevancy, and puts the device a frame behind the pad, kept as a record,
-  never offered; not the visibility walk split by rows,
-  which cannot give the same picture (a surface fills a row past its node's box, an actor's box
-  sticks out of it), nor a coarser occlusion grid (measured slower); the game played with the pad
-  and the sound listened to there,
-  the menus' pad and XAM's keyboard working; the original's lazy loading of the texture and
-  sound data (its `-lazy`) on the console, should its start (12.6 s) or its memory need it (the
-  port's README, the start). Its first release is out (2026-12-04), built by the CI at the pins.
+- **The Xbox 360 port**:
+  - **By hand on the console**: a new game from DXLauncher's menu played there (the runs that
+    reproduced its end at Liberty Island's start are within the title's memory: bugs.md
+    ENG.62); the game played with the pad and the sound listened to, the menus' pad and XAM's
+    keyboard working.
+  - **The owner's target** (2026-11-24): the game at 720p at 30 frames a second, by changes
+    that give the same picture. Liberty Island is at 25.8, the engine's thread the limit; 60
+    is beyond the Xenon with the original's results, and native 1080p wants a display mode
+    xsdk has not. The figures, where a frame goes, and what was tried and not kept: the port's
+    README,
+    [Performance](https://github.com/JuggyMcNutty/dxlauncher/blob/xbox360/ports/xbox360/README.md#performance).
+  - **Next** (the owner's, 2026-11-28): exact gains within the visibility walk and the tick,
+    the engine thread's largest shares; first a check kept a frame for each actor the walk
+    passes over, as the occlusion proxies' candidates keep it.
+  - **Never offered** (the owner's, 2026-11-28): the drawing overlapped with the next tick,
+    which races the tick. Its prototype is a record on `experimental-performance`.
+  - **Should its start or its memory need it**: the original's lazy loading of the texture and
+    sound data (its `-lazy`) on the console (the port's README, the start).
 - **The code review's open items**: what of the Xbox 360's review is still to run, found and
   not fixed, suspected or not reviewed is [`docs/HANDOFF.md`](docs/HANDOFF.md)'s last part.
 - **PortMaster's package brought to the Xbox 360's tailoring** (the owner's for the Smart Pro,
@@ -262,6 +241,10 @@ here and bugs.md's open ones in order: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 - **Cheats with the pad** (the owner's, 2026-11-27; the design his, 2026-12-04): a player with
   no keyboard has no console for `god`, `allammo` and the rest: an in-game menu on a pad
   combination, through DXController's windows, its cheats toggled live.
+- **The reference ledgers given the docs' shape** (the owner's, 2026-12-27, later work):
+  DXEngine's NATIVES.md, the two harness tables of its DEVELOPMENT.md, the rows of
+  [`docs/bugs.md`](docs/bugs.md) and dx-reverse-info's per-binary references keep their long
+  paragraphs and cells; a pass of their own, docs alone, each fact kept as it stands.
 - **The next sweep**, once [`docs/bugs.md`](docs/bugs.md)'s items are through: what its
   "Not yet read" names, read area by area, each finding proven or refuted, into bugs.md.
 

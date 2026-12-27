@@ -1,108 +1,119 @@
 # Handoff
 
-Where the work stands for the next session: what is in progress, and the Xbox 360 code
-review's open items. A plan: each item is deleted as it is done, and the file with the last
-([docs](DEVELOPMENT.md#docs)). The rules it works under are [`../AGENTS.md`](../AGENTS.md)'s;
-the road ahead is [`ROADMAP.md`](ROADMAP.md).
+Where the work stands for the next session: what is committed and waits to be pushed, what is
+in progress, and the Xbox 360 code review's open items. A plan: each item is deleted as it is
+done, and the file with the last ([docs](DEVELOPMENT.md#docs)). The rules it works under are
+[`../AGENTS.md`](../AGENTS.md)'s; the road ahead is [`ROADMAP.md`](ROADMAP.md).
+
+## Committed, not pushed
+
+The owner's go-ahead is due. With it: each branch below pushed, then the engine's pins and each
+launcher branch's, then the pins' commit here. [`RELEASE-NOTES.md`](../RELEASE-NOTES.md) is the
+next release's.
+
+| Repository | Branch | Head | What waits |
+|---|---|---|---|
+| DXEngine | `main` | `a7ded651` | a GPU device that does not start gives way to the next in its chain (`c88fef4a`); the chain's check (`db18f1d9`, `114be63b`); `tools/dxcap/vfb.sh` and the display's section (`90a3d28f`); the docs for their readers (`d6f67e01`); where a scripted run draws (`a7ded651`) |
+| DXEngine | `xbox360` | `2e29c667` | `main` merged in (`67e59034`), built warning-free; its README, the console's own |
+| DXEngine | `android` | `2b9f9527` | `main` merged in, built warning-free |
+| dx-reverse-info | `main` | `7c4a4af` | the docs for their readers; three facts corrected in `engine-dll.md` and `hx-dll.md` |
+| dxlauncher | `main` | `0ba3628` | an empty `INI=` or `USERINI=` is none (`1e4d078`); its README |
+| dxlauncher | `linux-x86_64` | `1e2d76f` | the README's line of a renderer that does not start (`27a272b`); the docs for their readers (`a569cef`); the comment of `data/renderers.ini` |
+| dxlauncher | `linux-aarch64` | `fc4e420` | the same three (`2237088`, `09fcf7f`, `fc4e420`) |
+| dxlauncher | `windows-x86_64` | `25fc563` | the same three (`1328960`, `fd58c8f`, `7da2952`); where its tests draw, with LPORT.44 (`25fc563`) |
+| dxlauncher | `portmaster` | `04cb808` | a new profile's right stick and `launcher.log`'s governors (`c9d47cb`); a test's comment (`41d7377`); the docs for their readers (`56d46c2`); the comment of `data/renderers.ini` |
+| dxlauncher | `xbox360` | `3aa0835` | the docs for their readers |
+| dxlauncher | `android` | `4b3e3a0` | the docs for their readers (`a283a94`); comments made true (`94ed4b6`); the comment of `data/renderers.ini` |
+
+This repository's own commits wait with them: the release's notes and bugs.md's LPORT.41 and
+LPORT.42, then the docs for their readers with CI's decimal-comma locale, where each test and
+run draws, and LPORT.44.
 
 ## In progress
 
-- **The PortMaster package**: pinned, `DX-portmaster.zip` in the workspace's release from the
-  pins' run, the Smart Pro's own build and branch retired (2026-12-20). The Smart Pro plays it
-  under spruceOS's PortMaster, the R36H under dArkOS4Clone's, the Brick with the layout for no
-  sticks (the devices' table in the `portmaster` branch's port README); ROCKNIX is not run (the
-  owner's, 2026-12-19). Next: the PortMaster-New pull request, the owner's, its
-  testers for the firmwares not run here.
+### PortMaster's package
 
-- **The launcher's window on the firmwares not here** (`portmaster`): the owner's testing
-  thread on PortMaster's Discord. Its tester's RG40XX-H under muOS 2601.1, which had "No
-  available video device" (2026-12-24), plays the package built at `2309396` (2026-12-26), the
-  launcher's window and pads the firmware's SDL2's (the port README's The window and the pads),
-  as the Smart Pro (fb0) and the R36H (KMSDRM) do. Run due: the Brick, the first run's pages,
-  the pad, a game and the window back after it.
+The launcher's `portmaster`: pinned, `DX-portmaster.zip` in the workspace's release. Where each
+device stands is the devices' table in the branch's
+[port README](https://github.com/JuggyMcNutty/dxlauncher/blob/portmaster/ports/portmaster/README.md).
 
-- **The tester's report, 2026-12-26** (`portmaster`): the game at 8 to 15 frames a second by
-  eye (LPORT.41) and the right stick too quick (LPORT.42), both in [bugs.md](bugs.md); the
-  package's `data` taken for where the game goes, so it ships `gamedata` with a note now. The
-  R36H, the tester's GPU, measured for it (the port README's The R36H on OpenGL ES), the pad not
-  read: 19.6 frames a second at Liberty Island's start, 15.5 with its governors on demand, 8.1
-  on the software renderer, no setting reaching 30. A first table that day (24.6) was of the
-  view up at the sky: the handheld's sticks read pinned at a corner at rest, the owner's to look
-  at. Asked of the tester, through the owner: log.txt
-  and the conf/state folder (in ports/deusex) after a game, which name the renderer that drew;
-  the rate with muOS's governor for the port at performance; the stick's speed in the game's
-  Settings, Controller. The owner's rulings (2026-12-26) are written (committed, not pushed,
-  below): the engine tries its GL device where its Vulkan does not start, before the software
-  device (DXEngine `main`, every port with a GL), run on the R36H, where a profile on Vulkan
-  now draws by OpenGL ES at that profile's rate; a
-  new profile of the game begins with DXController's right stick at half the mod's default,
-  0.2, the half not yet judged by hand; `launcher.log` names the governors and clocks at a
-  game's start, for testers' reports. Run due: the stick and the governors' line on a handheld,
-  by the launcher of the next package; the engine's chain on Windows itself, on Android and on
-  a firmware with no Vulkan loader. Still the owner's to rule: whether the port asks for the
-  `performance` governors itself while the game plays. The R36H runs'
-  scripts are in `build/portmaster/profile/r36h-20261226-padoff/`: each set in a scratch copy
-  of the profile, the engine a hooks build beside it, EmulationStation stopped for it, which
-  `tools/profile-maps.sh`, spruceOS's, does not do.
-
-- **Committed, not pushed** (the owner's go-ahead due; then the engine's pins and each launcher
-  branch's): DXEngine `main` `7fb727e9` (a GPU device that does not start gives way to the next
-  in its chain) and `7d49c728` (the chain's check: a throw of the log's own at each of its
-  lines, a start's throw that is no `std::exception`), `main` merged into its `android`
-  (`75f40ece`) and its `xbox360` (`c7302832`, the README the console's own), both built
-  warning-free; dxlauncher `portmaster` `c9d47cb` (a new profile's right stick,
-  `launcher.log`'s governors, its docs with the chain and the R36H's table measured again),
-  and the README's line of a renderer that does not start on `linux-x86_64` `27a272b`,
-  `linux-aarch64` `2237088` and `windows-x86_64` `1328960`. `RELEASE-NOTES.md` is the next
-  release's.
-
+- **Next: the PortMaster-New pull request**, the owner's, with its testers for the firmwares
+  not run here. ROCKNIX is not run (the owner's, 2026-12-19).
 - **PortMaster's checker** (pmcheck) finds no error in the package. Its warning
-  `legal.upstream`, raised by "decompiled" in this repository's README ("never copied as
-  decompiled code") and by its `AGENTS.md` and `CLAUDE.md`, asks that the pull request say
+  `legal.upstream` is raised by "decompiled" in this repository's README ("never copied as
+  decompiled code") and by its `AGENTS.md` and `CLAUDE.md`. It asks that the pull request say
   where the code comes from and how long the project has been public: the owner's words to the
   crew.
+- **The launcher's window on the firmwares not here**: the owner's testing thread on
+  PortMaster's Discord. A tester's RG40XX-H under muOS 2601.1 plays the package, the launcher's
+  window and pads the firmware's SDL2's (the port README's The window and the pads), as the
+  Smart Pro (fb0) and the R36H (KMSDRM) do. Run due on the Brick: the first run's pages, the
+  pad, a game and the window back after it.
+- **The tester's report**, [bugs.md](bugs.md)'s LPORT.41 (8 to 15 frames a second by eye) and
+  LPORT.42 (the right stick too quick):
+  - **Asked of the tester**, through the owner: log.txt and the conf/state folder (in
+    ports/deusex) after a game, which name the renderer that drew; the rate with muOS's
+    governor for the port at performance; the stick's speed in the game's Settings, Controller.
+  - **Runs due**: the right stick and the governors' line on a handheld, by the launcher of the
+    next package; the engine's chain on Windows itself, on Android and on a firmware with no
+    Vulkan loader.
+  - **The owner's to rule**: whether the port asks for the `performance` governors itself
+    while the game plays; whether half the mod's speed is right for the stick, not yet judged
+    by hand.
+  - **The owner's to look at**: the R36H's sticks read pinned at a corner at rest, so its
+    measurements are taken with the pad not read (the port README's The R36H on OpenGL ES).
+  - **The R36H runs' scripts** are in `build/portmaster/profile/r36h-20261226-padoff/`: each
+    set in a scratch copy of the profile, the engine a hooks build beside it, EmulationStation
+    stopped for it, which `tools/profile-maps.sh`, spruceOS's, does not do.
 
-- **The CMake 4.5 fix on the console and the Air X** (the owner's, 2026-12-19): the release's
-  `xbox360` and `android` apps run there, the fix having changed their host builds alone.
+### CI
 
-- **The site** (`port-ex-machina-site/`, beside the repositories and in none) follows the
-  owner's review of 2026-12-17; its README says what it shows and what the owner ruled out.
-  The owner hosts it himself, its address due: of its tools, `package.sh` packs the upload
-  (`build/site/port-ex-machina-site.zip`), and `set-address.sh` gives the page its address
-  when it has one.
+- **The runners' decimal comma**: `ports.yml` makes the locale `de_DE.UTF-8` on a runner for
+  the launcher's decimal-comma tests ([CI](DEVELOPMENT.md#ci)). Not yet run on GitHub: the
+  next run's log has the step, or its warning where a runner cannot make the locale.
 
-- **The Xbox 360's runs due**: LPORT.27's second mod (its `-2`), then NET.49's and AUD.30's,
-  by `build/scratch-keep/release-2026-12/xbox/runs/kit/README.txt` (their hooks, relay and
+### The Xbox 360
+
+- **Runs due**: LPORT.27's second mod (its `-2`), then NET.49's and AUD.30's, by
+  `build/scratch-keep/release-2026-12/xbox/runs/kit/README.txt` (their hooks, relay and
   timelines). X.19 can freeze the console mid-run, its clean-up never run: what a run changes is
   saved first and put back after (the kit's `restore-console.sh`). The console runs the clean
   build of the pins, the owner's files as they were before the runs.
-
 - **ENG.76, a stall once a minute on a public server**, on the console, on one map: no cause
   in the logs. Its hook and how to run it are in
   [bugs.md](bugs.md#eng-the-engine-its-input-and-its-config):
-  apply `build/scratch-keep/xbox360-hitch-hook.patch` to `DXEngine-xbox360`, build and deploy,
-  `tools/netlog.py` running on the PC, play on DXMP_Smuggles2_revisited until it stalls; take
-  the patch off before any commit (its lines are `TEMPORARY DEBUG TOOL`).
+  1. apply `build/scratch-keep/xbox360-hitch-hook.patch` to `DXEngine-xbox360`, build and
+     deploy;
+  2. with `tools/netlog.py` running on the PC, play on DXMP_Smuggles2_revisited until it
+     stalls;
+  3. take the patch off before any commit (its lines are `TEMPORARY DEBUG TOOL`).
 
-- **DXController's fork**,
-  [JuggyMcNutty/DXController](https://github.com/JuggyMcNutty/DXController), pushed and released
-  (`v1.6.1-pem.1`, the owner's go-ahead, 2026-12-12; branch `multiplayer-nav`), its clone
-  `build/dxcontroller-src/src` on this machine alone. Beside the clone: `setup-gamedir.sh` (the
-  game's System, the SDK's UCC and a Wine prefix) and `build-dxcontroller.sh`, which builds
-  `DXController.u` under Proton against v1.6.1's `DeusEx.u` (`build/dxcap/dxc/`): UCC's
-  batchexport of the stock source asserts in its class exporter, cause not found, so a change to
-  the fork's `build/dxcontroller-src/src/DeusEx/Classes` overlay needs that solved first.
-  `padpress.sh` presses the Air X's own pad over adb (`sendevent`). Its addition is offered
-  upstream as [dsgls/DXController#9](https://github.com/dsgls/DXController/pull/9) (branch
-  `multiplayer-screens-nav`, on dsgls's `master`, the same scripts), not run on the original
-  `DeusEx.exe`: should dsgls take it and release, the launchers'
-  `cmake/deps.lock` can go back to his release. On the Air X: the app's DXController.u (its
-  files folder's app-data/dxcontroller) the fork's, which each APK install copies there (v1.6.1's,
-  kept beside it as `.v161`, went when a test build's install copied the folder again,
-  2026-12-20).
-- **The "run due" items** ([ROADMAP.md](ROADMAP.md)): the tools are installed (weston, cage,
-  mutter, fcitx5 with Mozc; Xvfb at `:77` for X11 runs, lavapipe for Vulkan); WIN.46's uinput
-  device, `tools/dxcap/scroll2d.py`, is written beside `MouseLookConsole`, its run not made.
+### DXController's fork
+
+[JuggyMcNutty/DXController](https://github.com/JuggyMcNutty/DXController), released as
+`v1.6.1-pem.1` from its branch `multiplayer-nav`. Its clone, `build/dxcontroller-src/src`, is on
+this machine alone.
+
+- **Beside the clone**: `setup-gamedir.sh` (the game's System, the SDK's UCC and a Wine prefix)
+  and `build-dxcontroller.sh`, which builds `DXController.u` under Proton against v1.6.1's
+  `DeusEx.u` (`build/dxcap/dxc/`); `padpress.sh` presses the Air X's own pad over adb
+  (`sendevent`).
+- **Not solved**: UCC's batchexport of the stock source asserts in its class exporter, cause
+  not found. A change to the fork's `build/dxcontroller-src/src/DeusEx/Classes` overlay needs
+  that solved first.
+- **Offered upstream** as [dsgls/DXController#9](https://github.com/dsgls/DXController/pull/9)
+  (branch `multiplayer-screens-nav`, on dsgls's `master`, the same scripts), not run on the
+  original `DeusEx.exe`. Should dsgls take it and release, the launchers' `cmake/deps.lock` can
+  go back to his release.
+- **On the Air X** the app's DXController.u (its files folder's app-data/dxcontroller) is the
+  fork's, which each APK install copies there; no copy of v1.6.1's is beside it.
+
+### The site
+
+`port-ex-machina-site/`, beside the repositories and in none. Its README says what it shows and
+what the owner ruled out. The owner hosts it himself, its address due: of its tools,
+`package.sh` packs the upload (`build/site/port-ex-machina-site.zip`), and `set-address.sh`
+gives the page its address when it has one.
 
 ## The Xbox 360's code review
 
@@ -116,13 +127,13 @@ item below names its report.
 
 - **On the console**: the hand-back's fallbacks (lines past the launch data, an end for want
   of memory, an exception off the engine's thread), the launcher's stop said on its window,
-  the Mods page while a profile is made, `consolecap.sh` since its fixes, and the game played
+  the Mods page while a profile is made, `consolecap.sh` with its fixes, and the game played
   by hand.
 - **`main` against the original**, where the review's scripted runs did not reach: STAT CACHE's
   figures, the lip sync's lead timed on the console, the SDL3 mix loop, which the console alone
   builds.
 - **Sanitizer runs of a net game**: a listen server's map change, a client's join, a demo's
-  playback and an HX travel, the map's collection now within its load (`E5`).
+  playback and an HX travel, the map's collection within its load (`E5`).
 - **On GitHub**: a pull request's run in DXEngine or the launcher into an `xbox360` branch.
 
 ### Upstream
@@ -168,5 +179,5 @@ Not proven by reading; each wants the console.
   beyond what the readback's review settled.
 - The launcher's `src/core/` readers of the game's files for byte order, beyond a search for
   the pattern.
-- DXEngine's `xbox360` branch for readers of what `main` has since changed: a texture's mips,
-  a missing property's test.
+- DXEngine's `xbox360` branch for readers of what `main` changed after the review read it: a
+  texture's mips, a missing property's test.
